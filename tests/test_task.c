@@ -51,6 +51,9 @@ static void test_priority(void)
 static void test_invalid_input(void)
 {
     taskdb_t db;
+    char long_title[TASK_TITLE_MAX + 8];
+    memset(long_title, 'x', sizeof long_title - 1);
+    long_title[sizeof long_title - 1] = '\0';
     taskdb_init(&db);
     CHECK(taskdb_add(&db, "", "2026-11-20", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
     CHECK(taskdb_add(&db, NULL, "2026-11-20", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
@@ -58,6 +61,7 @@ static void test_invalid_input(void)
     CHECK(taskdb_add(&db, "参数校验", "2026-02-30", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
     CHECK(taskdb_add(&db, "参数校验", "2026/11/20", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
     CHECK(taskdb_add(&db, "参数校验", "2026-1-1", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
+    CHECK(taskdb_add(&db, long_title, "-", TASK_PRIO_NORMAL) == TASK_ERR_ARG);
     CHECK(db.count == 0);
     CHECK(task_due_valid("2024-02-29") == 1);
     CHECK(task_due_valid("2026-02-29") == 0);

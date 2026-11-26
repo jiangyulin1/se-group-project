@@ -89,6 +89,7 @@ int taskdb_add(taskdb_t *db, const char *title, const char *due,
     if (db == NULL || title == NULL) return TASK_ERR_ARG;
     if (db->count >= TASK_DB_MAX) return TASK_ERR_FULL;
     if (title[0] == '\0') return TASK_ERR_ARG;
+    if (strlen(title) >= TASK_TITLE_MAX) return TASK_ERR_ARG;  /* 超长标题直接拒绝 */
     if (priority < TASK_PRIO_LOW || priority > TASK_PRIO_HIGH) return TASK_ERR_ARG;
 
     d = (due != NULL && due[0] != '\0') ? due : "-";
