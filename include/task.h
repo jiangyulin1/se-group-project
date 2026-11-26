@@ -61,6 +61,17 @@ const char *task_status_text(int status);
 const char *task_priority_name(task_priority priority);
 int task_priority_parse(const char *text, task_priority *out);
 
+/* 任务统计结果 */
+typedef struct {
+    int total;        /* 任务总数 */
+    int done;         /* 已完成数 */
+    int undone;       /* 待办数 */
+    int high_undone;  /* 高优先级待办数 */
+} task_stats_t;
+
+/* 统计任务完成情况，out 为空时直接返回 */
+void taskdb_stats(const taskdb_t *db, task_stats_t *out);
+
 /* 从文本文件加载 / 保存任务表，成功返回 TASK_OK */
 int taskdb_load(taskdb_t *db, const char *path);
 int taskdb_save(const taskdb_t *db, const char *path);

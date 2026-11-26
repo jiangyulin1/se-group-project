@@ -192,6 +192,29 @@ int taskdb_save(const taskdb_t *db, const char *path)
     return TASK_OK;
 }
 
+void taskdb_stats(const taskdb_t *db, task_stats_t *out)
+{
+    int i;
+
+    if (out == NULL) return;
+    out->total = 0;
+    out->done = 0;
+    out->undone = 0;
+    out->high_undone = 0;
+    if (db == NULL) return;
+
+    for (i = 0; i < db->count; i++) {
+        const task_t *t = &db->items[i];
+        out->total++;
+        if (t->done) {
+            out->done++;
+        } else {
+            out->undone++;
+            if (t->priority == TASK_PRIO_HIGH) out->high_undone++;
+        }
+    }
+}
+
 /* 显示宽度：ASCII 记 1 列，CJK 等三字节字符记 2 列 */
 static int disp_width(const char *s)
 {
