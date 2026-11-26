@@ -7,6 +7,8 @@ static const char *const STATUS_TEXT[] = {
     "ok", "任务表已满", "参数非法", "任务不存在", "文件读写失败"
 };
 
+static const char *const PRIORITY_TEXT[] = {"低", "中", "高"};
+
 const char *task_status_text(int status)
 {
     int idx = -status;
@@ -14,6 +16,30 @@ const char *task_status_text(int status)
     if (idx < 1 || idx >= (int)(sizeof STATUS_TEXT / sizeof STATUS_TEXT[0]))
         return "未知错误";
     return STATUS_TEXT[idx];
+}
+
+const char *task_priority_name(task_priority priority)
+{
+    if (priority < TASK_PRIO_LOW || priority > TASK_PRIO_HIGH) return "未知";
+    return PRIORITY_TEXT[priority];
+}
+
+int task_priority_parse(const char *text, task_priority *out)
+{
+    static const char *const ALIASES[][2] = {
+        {"低", "low"}, {"中", "normal"}, {"高", "high"}
+    };
+    int i;
+
+    if (text == NULL || out == NULL) return 0;
+    for (i = 0; i < 3; i++) {
+        if (strcmp(text, ALIASES[i][0]) == 0 ||
+            strcmp(text, ALIASES[i][1]) == 0) {
+            *out = (task_priority)i;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void taskdb_init(taskdb_t *db)
@@ -54,7 +80,8 @@ int task_due_valid(const char *due)
     return day >= 1 && day <= dim;
 }
 
-int taskdb_add(taskdb_t *db, const char *title, const char *due)
+int taskdb_add(taskdb_t *db, const char *title, const char *due,
+               task_priority priority)
 {
     task_t *t;
     const char *d;
@@ -62,6 +89,7 @@ int taskdb_add(taskdb_t *db, const char *title, const char *due)
     if (db == NULL || title == NULL) return TASK_ERR_ARG;
     if (db->count >= TASK_DB_MAX) return TASK_ERR_FULL;
     if (title[0] == '\0') return TASK_ERR_ARG;
+    if (priority < TASK_PRIO_LOW || priority > TASK_PRIO_HIGH) return TASK_ERR_ARG;
 
     d = (due != NULL && due[0] != '\0') ? due : "-";
     if (strcmp(d, "-") != 0 && !task_due_valid(d)) return TASK_ERR_ARG;
@@ -69,6 +97,7 @@ int taskdb_add(taskdb_t *db, const char *title, const char *due)
     t = &db->items[db->count];
     t->id = db->next_id++;
     t->done = 0;
+    t->priority = priority;
     snprintf(t->title, sizeof t->title, "%s", title);
     snprintf(t->due, sizeof t->due, "%s", d);
     db->count++;
@@ -124,15 +153,19 @@ int taskdb_load(taskdb_t *db, const char *path)
     if (fp == NULL) return TASK_OK;  /* 文件不存在视为空表 */
 
     while (fgets(line, sizeof line, fp) != NULL) {
-        int id, done;
+        int id, done, priority;
         char title[TASK_TITLE_MAX];
         char due[TASK_DATE_LEN];
         if (db->count >= TASK_DB_MAX) break;
-        if (sscanf(line, "%d\t%d\t%10s\t%63[^\n]", &id, &done, due, title) != 4)
+        if (sscanf(line, "%d\t%d\t%10s\t%d\t %63[^\n]",
+                   &id, &done, due, &priority, title) != 5)
             continue;
+        if (priority < TASK_PRIO_LOW || priority > TASK_PRIO_HIGH)
+            priority = TASK_PRIO_NORMAL;
         task_t *t = &db->items[db->count];
         t->id = id;
         t->done = done ? 1 : 0;
+        t->priority = (task_priority)priority;
         snprintf(t->due, sizeof t->due, "%s", due);
         snprintf(t->title, sizeof t->title, "%s", title);
         db->count++;
@@ -152,7 +185,8 @@ int taskdb_save(const taskdb_t *db, const char *path)
     if (fp == NULL) return TASK_ERR_IO;
     for (i = 0; i < db->count; i++) {
         const task_t *t = &db->items[i];
-        fprintf(fp, "%d\t%d\t%s\t%s\n", t->id, t->done, t->due, t->title);
+        fprintf(fp, "%d\t%d\t%s\t%d\t%s\n", t->id, t->done, t->due,
+                (int)t->priority, t->title);
     }
     fclose(fp);
     return TASK_OK;
@@ -186,9 +220,10 @@ void taskdb_print(const taskdb_t *db)
     if (db == NULL) return;
     print_cell("ID", 4);
     print_cell("状态", 8);
+    print_cell("优先级", 8);
     print_cell("截止日期", 12);
     printf("标题\n");
-    printf("----------------------------------------------------------\n");
+    printf("-----------------------------------------------------------------\n");
     for (i = 0; i < db->count; i++) {
         const task_t *t = &db->items[i];
         char idbuf[16];
@@ -196,9 +231,10 @@ void taskdb_print(const taskdb_t *db)
         snprintf(idbuf, sizeof idbuf, "%d", t->id);
         print_cell(idbuf, 4);
         print_cell(t->done ? "已完成" : "待办", 8);
+        print_cell(task_priority_name(t->priority), 8);
         print_cell(t->due, 12);
         printf("%s\n", t->title);
     }
-    printf("----------------------------------------------------------\n");
+    printf("-----------------------------------------------------------------\n");
     printf("共 %d 项，其中待办 %d 项。\n", db->count, undone);
 }

@@ -15,7 +15,7 @@ make demo     # 用一份临时数据库跑一遍增、改、查
 ## 常用命令
 
 ```bash
-./build/campus-task add "完成实验五报告" --due 2026-11-20
+./build/campus-task add "完成实验五报告" --due 2026-11-20 --prio 高
 ./build/campus-task list
 ./build/campus-task done 1
 ./build/campus-task rm 1
@@ -34,7 +34,7 @@ CAMPUS_TASK_DB=build/demo.db ./build/campus-task list
 | `include/task.h` | 对外接口与数据结构定义 |
 | `src/task.c` | 任务表核心实现（增删改查、校验、持久化） |
 | `src/main.c` | 命令行入口，负责参数解析与错误提示 |
-| `tests/test_task.c` | 单元测试（共 43 项断言） |
+| `tests/test_task.c` | 单元测试（共 56 项断言） |
 | `docs/CONTRIBUTING.md` | 分支、提交、评审与标签约定 |
 | `Makefile` | 构建与测试入口 |
 
@@ -43,8 +43,10 @@ CAMPUS_TASK_DB=build/demo.db ./build/campus-task list
 `tasks.db` 每行一条任务，字段以制表符分隔：
 
 ```
-编号<TAB>完成标记<TAB>截止日期<TAB>标题
+编号<TAB>完成标记<TAB>截止日期<TAB>优先级<TAB>标题
 ```
+
+优先级取值为 `0`（低）、`1`（中）、`2`（高）。
 
 ## 协作约定
 
