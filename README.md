@@ -10,6 +10,7 @@ make          # 编译，产物为 build/campus-task
 make test     # 运行单元测试
 make demo     # 用一份临时数据库跑一遍增、改、查
 ./build/campus-task list
+./build/campus-task stats
 ```
 
 ## 常用命令
@@ -17,6 +18,7 @@ make demo     # 用一份临时数据库跑一遍增、改、查
 ```bash
 ./build/campus-task add "完成实验五报告" --due 2026-11-20 --prio 高
 ./build/campus-task list
+./build/campus-task stats
 ./build/campus-task done 1
 ./build/campus-task rm 1
 ```
@@ -25,6 +27,7 @@ make demo     # 用一份临时数据库跑一遍增、改、查
 
 ```bash
 CAMPUS_TASK_DB=build/demo.db ./build/campus-task list
+./build/campus-task stats
 ```
 
 ## 目录结构
@@ -34,7 +37,7 @@ CAMPUS_TASK_DB=build/demo.db ./build/campus-task list
 | `include/task.h` | 对外接口与数据结构定义 |
 | `src/task.c` | 任务表核心实现（增删改查、校验、持久化） |
 | `src/main.c` | 命令行入口，负责参数解析与错误提示 |
-| `tests/test_task.c` | 单元测试（共 56 项断言） |
+| `tests/test_task.c` | 单元测试（共 65 项断言） |
 | `docs/CONTRIBUTING.md` | 分支、提交、评审与标签约定 |
 | `Makefile` | 构建与测试入口 |
 

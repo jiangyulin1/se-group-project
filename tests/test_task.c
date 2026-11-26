@@ -102,6 +102,25 @@ static void test_save_load_roundtrip(void)
     CHECK(loaded.count == 0);
 }
 
+static void test_stats(void)
+{
+    taskdb_t db;
+    task_stats_t st;
+    taskdb_init(&db);
+    CHECK(taskdb_add(&db, "写需求", "-", TASK_PRIO_HIGH) == 1);
+    CHECK(taskdb_add(&db, "画用例图", "-", TASK_PRIO_NORMAL) == 2);
+    CHECK(taskdb_add(&db, "写单元测试", "-", TASK_PRIO_HIGH) == 3);
+    CHECK(taskdb_mark_done(&db, 2) == TASK_OK);
+    taskdb_stats(&db, &st);
+    CHECK(st.total == 3);
+    CHECK(st.done == 1);
+    CHECK(st.undone == 2);
+    CHECK(st.high_undone == 2);
+    taskdb_init(&db);
+    taskdb_stats(&db, &st);
+    CHECK(st.total == 0 && st.done == 0 && st.undone == 0 && st.high_undone == 0);
+}
+
 static void test_capacity(void)
 {
     taskdb_t db;
@@ -123,6 +142,7 @@ int main(void)
     test_invalid_input();
     test_done_remove_find();
     test_save_load_roundtrip();
+    test_stats();
     test_capacity();
     printf("\n共 %d 项断言，通过 %d 项，失败 %d 项。\n",
            g_total, g_total - g_failed, g_failed);

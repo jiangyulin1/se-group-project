@@ -15,6 +15,7 @@ static void usage(void)
     printf("用法: campus-task <命令> [参数]\n\n"
            "  add <标题> [--due YYYY-MM-DD] [--prio 低|中|高]   新增任务\n"
            "  list                                            列出全部任务\n"
+           "  stats                                           统计完成情况\n"
            "  done <编号>                                     标记任务为已完成\n"
            "  rm <编号>                                       删除任务\n"
            "  help                                            显示本帮助\n\n"
@@ -90,6 +91,13 @@ int main(int argc, char **argv)
                task_priority_name(prio));
     } else if (strcmp(cmd, "list") == 0) {
         taskdb_print(&db);
+    } else if (strcmp(cmd, "stats") == 0) {
+        task_stats_t st;
+        taskdb_stats(&db, &st);
+        printf("任务统计：共 %d 项，已完成 %d 项，待办 %d 项，高优先级待办 %d 项\n",
+               st.total, st.done, st.undone, st.high_undone);
+        printf("完成率：%.1f%%\n",
+               st.total > 0 ? 100.0 * st.done / st.total : 0.0);
     } else if (strcmp(cmd, "done") == 0) {
         int id = parse_id(argc > 2 ? argv[2] : NULL);
         if (id < 0) {
