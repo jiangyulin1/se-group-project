@@ -23,9 +23,9 @@ test: $(TESTBIN)
 
 demo: $(BIN)
 	@rm -f build/demo.db
-	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "搭好团队仓库骨架" --due 2026-11-18
-	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "完成分支与合并练习" --due 2026-11-19
-	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "邀请组员加入仓库" --due 2026-11-21
+	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "搭好团队仓库骨架" --due 2026-11-18 --prio 高
+	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "完成分支与合并练习" --due 2026-11-19 --prio 中
+	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) add "邀请组员加入仓库" --due 2026-11-21 --prio 低
 	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) done 1
 	@CAMPUS_TASK_DB=build/demo.db ./$(BIN) list
 
