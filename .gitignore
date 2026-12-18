@@ -1,5 +1,29 @@
+# Gradle & Android
+.gradle/
 build/
-*.o
-*.dSYM/
-tasks.db
+app/build/
+*/build/
+local.properties
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+captures/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Secrets & Logs
+*.jks
+*.keystore
+.env
+*.log
+
+# OS
 .DS_Store
+Thumbs.db
