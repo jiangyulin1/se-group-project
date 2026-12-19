@@ -11,21 +11,35 @@ import io.github.jiangyulin1.dsonandr.core.agent.SkillLoader
 import io.github.jiangyulin1.dsonandr.core.agent.ToolExecutionGateway
 import io.github.jiangyulin1.dsonandr.core.channel.PrivilegedChannel
 import io.github.jiangyulin1.dsonandr.core.model.DevicePrerequisite
+import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
 import io.github.jiangyulin1.dsonandr.core.safety.BlacklistPolicy
 import io.github.jiangyulin1.dsonandr.core.safety.DefaultSafetyGate
 import io.github.jiangyulin1.dsonandr.core.safety.DeviceResourceArbitrator
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
+import io.github.jiangyulin1.dsonandr.data.EncryptedKeyStore
+import io.github.jiangyulin1.dsonandr.data.ModelProfileEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 
 /**
  * 宿主应用依赖装配容器：
- * 将 `:core` 多智能体引擎、Room 持久化模块与 Shizuku 底层通道统一装配，供 UI 与 ForegroundService 共享。
+ * 将 `:core` 多智能体引擎、Room 持久化模块、EncryptedKeyStore 与 Shizuku 底层通道统一装配，供 UI 与 ForegroundService 共享。
  */
 class AppContainer(
     private val appContext: Context,
-    val shizukuChannel: ShizukuChannel = ShizukuChannel(appContext),
-    val privilegedChannel: PrivilegedChannel = shizukuChannel,
 ) {
+    private val _shizukuStateTicks = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val shizukuStateTicks: SharedFlow<Unit> = _shizukuStateTicks.asSharedFlow()
+
+    val shizukuChannel: ShizukuChannel = ShizukuChannel(appContext) {
+        _shizukuStateTicks.tryEmit(Unit)
+    }
+    val privilegedChannel: PrivilegedChannel = shizukuChannel
+    val keyStore: EncryptedKeyStore = EncryptedKeyStore(appContext)
     val persistence: RoomPersistenceModule = RoomPersistenceModule.create(appContext)
     val skillLoader: SkillLoader = SkillLoader().also {
         AndroidSkillAssetLoader.loadBuiltinSkills(appContext, it)
@@ -68,5 +82,39 @@ class AppContainer(
             protectedPackages = defaultPolicy.protectedPackages,
             protectedPathPrefixes = defaultPolicy.forbiddenPathPrefixes,
         )
+    }
+
+    suspend fun loadActiveModelConfig(): Pair<ModelProfile, String> = withContext(Dispatchers.IO) {
+        val active = persistence.modelProfileDao.getActive()
+        val profile = if (active != null) {
+            ModelProfile(
+                id = active.id,
+                name = active.name,
+                presetId = active.presetId,
+                baseUrl = active.baseUrl,
+                modelId = active.modelId,
+                maxContextTurns = active.maxContextTurns,
+                isActive = active.isActive,
+            )
+        } else {
+            ModelPresetCatalog.defaultProfile()
+        }
+        profile to keyStore.getApiKey(profile.id)
+    }
+
+    suspend fun saveActiveModelConfig(profile: ModelProfile, apiKey: String) = withContext(Dispatchers.IO) {
+        val entity = ModelProfileEntity(
+            id = profile.id,
+            name = profile.name,
+            presetId = profile.presetId,
+            baseUrl = profile.baseUrl,
+            modelId = profile.modelId,
+            maxContextTurns = profile.maxContextTurns,
+            isActive = true,
+            updatedAt = System.currentTimeMillis(),
+        )
+        persistence.modelProfileDao.upsert(entity)
+        persistence.modelProfileDao.setActive(profile.id)
+        keyStore.saveApiKey(profile.id, apiKey)
     }
 }
