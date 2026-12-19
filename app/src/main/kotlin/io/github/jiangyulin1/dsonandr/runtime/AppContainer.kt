@@ -70,6 +70,7 @@ class AppContainer(
         coordinatorAgent = coordinatorAgent,
         channel = privilegedChannel,
     )
+    val consoleState = ConsoleUiStateHolder(runtimeCoordinator)
 
     suspend fun currentDevicePrerequisite(): DevicePrerequisite {
         val status = privilegedChannel.status()

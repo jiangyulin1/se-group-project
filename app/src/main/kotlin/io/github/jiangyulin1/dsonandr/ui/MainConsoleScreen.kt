@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -51,27 +54,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.jiangyulin1.dsonandr.core.model.AgentEvent
 import io.github.jiangyulin1.dsonandr.core.model.ApprovalDecision
 import io.github.jiangyulin1.dsonandr.core.model.ChannelState
 import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
-import io.github.jiangyulin1.dsonandr.core.model.GateDecision
 import io.github.jiangyulin1.dsonandr.core.model.MentionEntity
 import io.github.jiangyulin1.dsonandr.core.model.RiskLevel
 import io.github.jiangyulin1.dsonandr.core.model.SessionState
 import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
-import io.github.jiangyulin1.dsonandr.core.model.SubAgentTrace
 import io.github.jiangyulin1.dsonandr.runtime.AppContainer
 import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
 import kotlinx.coroutines.launch
-
-private data class UiMessageItem(
-    val id: String,
-    val isUser: Boolean,
-    val text: String,
-    val mentions: List<MentionEntity> = emptyList(),
-    val skillBadge: String? = null,
-)
 
 /**
  * 参考 DeepSeek 官方极简设计语言的主控工作画布：
@@ -85,10 +77,9 @@ fun MainConsoleScreen(container: AppContainer) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val summaries by container.runtimeCoordinator.sessionSummaries.collectAsState()
+    val consoleState = container.consoleState
 
-    var activeSessionId by remember {
-        mutableStateOf(container.runtimeCoordinator.createSession("新运维任务"))
-    }
+    val activeSessionId = consoleState.activeSessionId
     var channelStatus by remember { mutableStateOf(ChannelStatus(ChannelState.SERVICE_STOPPED)) }
     var currentProfile by remember { mutableStateOf(ModelPresetCatalog.defaultProfile()) }
     var currentApiKey by remember { mutableStateOf("") }
@@ -102,17 +93,10 @@ fun MainConsoleScreen(container: AppContainer) {
     val selectedMentions = remember { mutableStateListOf<MentionEntity>() }
     var selectedSkill by remember { mutableStateOf<SkillSpec?>(null) }
 
-    val sessionMessages = remember { mutableStateMapOf<String, MutableList<UiMessageItem>>() }
-    val sessionTraces = remember { mutableStateMapOf<String, MutableList<SubAgentTrace>>() }
-    val pendingApprovals = remember { mutableStateMapOf<String, GateDecision.ConfirmRequired>() }
     var subAgentPanelExpanded by remember { mutableStateOf(true) }
 
     fun refreshChannel() {
         scope.launch { channelStatus = container.privilegedChannel.status() }
-    }
-
-    LaunchedEffect(activeSessionId) {
-        container.runtimeCoordinator.foregroundSessionId = activeSessionId
     }
 
     LaunchedEffect(Unit) {
@@ -128,34 +112,12 @@ fun MainConsoleScreen(container: AppContainer) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        container.runtimeCoordinator.events.collect { ev ->
-            when (ev) {
-                is AgentEvent.SubAgentUpdated -> {
-                    val list = sessionTraces.getOrPut(ev.sessionId) { mutableStateListOf() }
-                    val idx = list.indexOfFirst { it.taskId == ev.trace.taskId }
-                    if (idx >= 0) list[idx] = ev.trace else list.add(ev.trace)
-                }
-                is AgentEvent.ApprovalRequested -> {
-                    pendingApprovals[ev.sessionId] = ev.request
-                }
-                is AgentEvent.TurnCompleted -> {
-                    val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
-                    msgs.add(UiMessageItem("a_${System.nanoTime()}", isUser = false, text = ev.finalText))
-                }
-                is AgentEvent.ErrorOccurred -> {
-                    val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
-                    msgs.add(UiMessageItem("e_${System.nanoTime()}", isUser = false, text = "[错误 ${ev.errorCode}] ${ev.message}"))
-                }
-                else -> Unit
-            }
-        }
-    }
-
     val anyBackgroundApproval = summaries.any { it.pendingApprovalId != null && it.sessionId != activeSessionId }
-    val activeMessages = sessionMessages[activeSessionId].orEmpty()
-    val activeTraces = sessionTraces[activeSessionId].orEmpty()
-    val activeApproval = pendingApprovals[activeSessionId]
+    val activeMessages = consoleState.sessionMessages[activeSessionId].orEmpty()
+    val activeTraces = consoleState.sessionTraces[activeSessionId].orEmpty()
+    val activeToolLogs = consoleState.sessionToolLogs[activeSessionId].orEmpty()
+    val activeStreaming = consoleState.sessionStreamingText[activeSessionId].orEmpty()
+    val activeApproval = consoleState.pendingApprovals[activeSessionId]
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -164,6 +126,8 @@ fun MainConsoleScreen(container: AppContainer) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -171,7 +135,7 @@ fun MainConsoleScreen(container: AppContainer) {
                     Button(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            activeSessionId = container.runtimeCoordinator.createSession("新运维任务")
+                            consoleState.createAndSelectSession("新运维任务")
                             scope.launch { drawerState.close() }
                         },
                     ) { Text("+ 新建并发会话") }
@@ -187,7 +151,7 @@ fun MainConsoleScreen(container: AppContainer) {
                                     .fillMaxWidth()
                                     .padding(vertical = 3.dp)
                                     .clickable {
-                                        activeSessionId = s.sessionId
+                                        consoleState.selectSession(s.sessionId)
                                         scope.launch { drawerState.close() }
                                     },
                             ) {
@@ -242,6 +206,7 @@ fun MainConsoleScreen(container: AppContainer) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .statusBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -339,7 +304,7 @@ fun MainConsoleScreen(container: AppContainer) {
                         }
                     }
 
-                    if (activeTraces.isNotEmpty()) {
+                    if (activeTraces.isNotEmpty() || activeToolLogs.isNotEmpty()) {
                         item {
                             Surface(
                                 color = Color(0xFFF6F8FA),
@@ -348,22 +313,44 @@ fun MainConsoleScreen(container: AppContainer) {
                                     .fillMaxWidth()
                                     .clickable { subAgentPanelExpanded = !subAgentPanelExpanded },
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = "${if (subAgentPanelExpanded) "▾" else "▸"} 子智能体协同调度 (${activeTraces.size} 项)",
+                                        text = "${if (subAgentPanelExpanded) "▾" else "▸"} 执行轨迹与子智能体协同 (${activeTraces.size} 子任务 · ${activeToolLogs.size} 工具)",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color(0xFF4D6BFE),
                                     )
                                     if (subAgentPanelExpanded) {
-                                        Spacer(modifier = Modifier.height(6.dp))
                                         activeTraces.forEach { t ->
                                             Text(
                                                 text = "[${t.role.displayName}] ${t.goal} · ${t.status.name} (${t.elapsedMs}ms)",
                                                 style = MaterialTheme.typography.bodySmall,
                                             )
                                         }
+                                        activeToolLogs.takeLast(8).forEach { log ->
+                                            val icon = if (!log.finished) "…" else if (log.ok) "✓" else "✗"
+                                            Text(
+                                                text = "$icon ${log.toolName}${log.target?.let { " ($it)" }.orEmpty()}: ${log.summary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (log.ok) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFE5484D),
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    if (activeStreaming.isNotBlank()) {
+                        item {
+                            Surface(
+                                color = Color(0xFFF6F8FA),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text(
+                                    text = "$activeStreaming ▍",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(12.dp),
+                                )
                             }
                         }
                     }
@@ -383,11 +370,11 @@ fun MainConsoleScreen(container: AppContainer) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = {
                                     container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.DENY)
-                                    pendingApprovals.remove(activeSessionId)
+                                    consoleState.pendingApprovals.remove(activeSessionId)
                                 }) { Text("拒绝") }
                                 Button(onClick = {
                                     container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_ONCE)
-                                    pendingApprovals.remove(activeSessionId)
+                                    consoleState.pendingApprovals.remove(activeSessionId)
                                 }) { Text("允许一次") }
                             }
                         }
@@ -400,6 +387,8 @@ fun MainConsoleScreen(container: AppContainer) {
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
                         .padding(12.dp),
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -449,8 +438,7 @@ fun MainConsoleScreen(container: AppContainer) {
                                     val text = inputText.trim()
                                     val mentionsCopy = selectedMentions.toList()
                                     val slash = selectedSkill?.slashCmd
-                                    val msgs = sessionMessages.getOrPut(activeSessionId) { mutableStateListOf() }
-                                    msgs.add(UiMessageItem("u_${System.nanoTime()}", true, text, mentionsCopy, slash))
+                                    consoleState.appendUserMessage(activeSessionId, text, mentionsCopy, slash)
                                     inputText = ""
                                     selectedMentions.clear()
                                     selectedSkill = null
