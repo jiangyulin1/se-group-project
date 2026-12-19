@@ -75,9 +75,9 @@ class ConsoleUiStateHolder(
                             finished = true,
                             ok = ev.result.ok,
                             summary = if (ev.result.ok) {
-                                ev.result.output.take(120).ifBlank { "执行成功" }
+                                ev.result.message.take(120).ifBlank { "执行成功" }
                             } else {
-                                "失败(${ev.result.errorCode ?: "ERR"}): ${ev.result.output.take(100)}"
+                                "失败(${ev.result.errorCode ?: "ERR"}): ${ev.result.message.take(100)}"
                             },
                         )
                         if (idx >= 0) list[idx] = updated else list.add(updated)
