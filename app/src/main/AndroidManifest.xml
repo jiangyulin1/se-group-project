@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
+        android:name=".DsOnAndrApp"
         android:allowBackup="false"
         android:label="ds-on-andr"
         android:supportsRtl="true"
