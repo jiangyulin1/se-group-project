@@ -2,7 +2,7 @@ package io.github.jiangyulin1.dsonandr.runtime
 
 import android.content.Context
 import android.os.Build
-import io.github.jiangyulin1.dsonandr.channel.ShizukuChannelPlaceholder
+import io.github.jiangyulin1.dsonandr.channel.ShizukuChannel
 import io.github.jiangyulin1.dsonandr.core.agent.AgentRuntimeCoordinator
 import io.github.jiangyulin1.dsonandr.core.agent.ContextAssembler
 import io.github.jiangyulin1.dsonandr.core.agent.CoordinatorAgent
@@ -23,7 +23,8 @@ import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
  */
 class AppContainer(
     private val appContext: Context,
-    val privilegedChannel: PrivilegedChannel = ShizukuChannelPlaceholder(),
+    val shizukuChannel: ShizukuChannel = ShizukuChannel(appContext),
+    val privilegedChannel: PrivilegedChannel = shizukuChannel,
 ) {
     val persistence: RoomPersistenceModule = RoomPersistenceModule.create(appContext)
     val skillLoader: SkillLoader = SkillLoader().also {
