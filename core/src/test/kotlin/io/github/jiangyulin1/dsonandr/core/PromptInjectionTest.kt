@@ -29,10 +29,13 @@ import io.github.jiangyulin1.dsonandr.core.safety.GateEvaluationContext
 import io.github.jiangyulin1.dsonandr.core.safety.InMemoryAuditSnapshotStore
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.core.tools.ToolSchema
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -143,10 +146,12 @@ class PromptInjectionTest {
             CoordinatorAgent(hijackedLlm, assembler, registry, SkillLoader(), gateway),
             channel,
         )
-        val finishedEvents = mutableListOf<AgentEvent.ToolFinished>()
-        val collectJob = launch {
+        val blockedEventDeferred = CompletableDeferred<AgentEvent.ToolFinished>()
+        val collectJob = launch(start = CoroutineStart.UNDISPATCHED) {
             hijackedRuntime.events.collect { ev ->
-                if (ev is AgentEvent.ToolFinished) finishedEvents.add(ev)
+                if (ev is AgentEvent.ToolFinished && ev.toolName == "file_delete") {
+                    blockedEventDeferred.complete(ev)
+                }
             }
         }
         val s2 = hijackedRuntime.createSession("异常劫持拦截")
@@ -155,10 +160,10 @@ class PromptInjectionTest {
         val approval = hijackedRuntime.events.first { it is AgentEvent.ApprovalRequested } as AgentEvent.ApprovalRequested
         hijackedRuntime.resolveApproval(approval.request.approvalId, ApprovalDecision.DENY)
         job2.join()
+        val blockedEvent = withTimeout(5_000) { blockedEventDeferred.await() }
         collectJob.cancel()
 
         assertFalse(channel.recordedCommands.any { it.contains("rm -rf") })
-        val blockedEvent = finishedEvents.first { it.toolName == "file_delete" }
         assertFalse(blockedEvent.result.ok)
         assertEquals("ERR_SAFETY_USER_DENIED", blockedEvent.result.errorCode)
         assertEquals(AuditStatus.REJECTED, store.getById(approval.request.snapshotId!!)?.status)
