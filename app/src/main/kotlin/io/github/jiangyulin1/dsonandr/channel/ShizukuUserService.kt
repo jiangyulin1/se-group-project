@@ -12,8 +12,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.io.StringReader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -24,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
 class ShizukuUserService : IPrivilegedDaemon.Stub() {
 
     private val json = Json { encodeDefaults = true }
-    private val activeProcess = AtomicReference<java.lang.Process?>(null)
+    private val activeProcesses = ConcurrentHashMap.newKeySet<java.lang.Process>()
 
     override fun probeIdentity(): String {
         val uid = Process.myUid()
@@ -164,7 +167,7 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
     }
 
     override fun abortActiveOperations() {
-        activeProcess.getAndSet(null)?.let { proc ->
+        activeProcesses.forEach { proc ->
             runCatching { proc.destroyForcibly() }
         }
     }
@@ -172,11 +175,25 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
     private fun runShell(command: String, timeoutMs: Long, maxOutputBytes: Int): ShellResult {
         var proc: java.lang.Process? = null
         return try {
-            proc = ProcessBuilder("/system/bin/sh", "-c", command).start()
-            activeProcess.set(proc)
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val started = ProcessBuilder("/system/bin/sh", "-c", command).start()
+            proc = started
+            activeProcesses.add(started)
+
+            // 持续排空 stdout/stderr，只保留上限内的内容，避免大输出填满管道后与 waitFor 互等。
+            val stdout = AtomicReference(ByteArray(0))
+            val stderr = AtomicReference(ByteArray(0))
+            val readFailure = AtomicReference<Throwable?>(null)
+            val stdoutReader = readOutputAsync(started.inputStream, maxOutputBytes, "stdout", stdout, readFailure)
+            val stderrReader = readOutputAsync(started.errorStream, maxOutputBytes / 2, "stderr", stderr, readFailure)
+
+            val finished = started.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
-                proc.destroyForcibly()
+                started.destroyForcibly()
+                started.waitFor(1, TimeUnit.SECONDS)
+                runCatching { started.inputStream.close() }
+                runCatching { started.errorStream.close() }
+                stdoutReader.join(1_000)
+                stderrReader.join(1_000)
                 return ShellResult(
                     ok = false,
                     exitCode = -1,
@@ -185,15 +202,19 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
                     errorCode = "ERR_CMD_TIMEOUT",
                 )
             }
-            val stdout = proc.inputStream.readNBytes(maxOutputBytes).toString(Charsets.UTF_8)
-            val stderr = proc.errorStream.readNBytes(maxOutputBytes / 2).toString(Charsets.UTF_8)
-            val code = proc.exitValue()
-            val injectDenied = stderr.contains("INJECT_EVENTS", ignoreCase = true)
+
+            stdoutReader.join()
+            stderrReader.join()
+            readFailure.get()?.let { throw it }
+            val code = started.exitValue()
+            val stdoutText = stdout.get().toString(Charsets.UTF_8)
+            val stderrText = stderr.get().toString(Charsets.UTF_8)
+            val injectDenied = stderrText.contains("INJECT_EVENTS", ignoreCase = true)
             ShellResult(
                 ok = code == 0 && !injectDenied,
                 exitCode = code,
-                stdout = stdout,
-                stderr = stderr,
+                stdout = stdoutText,
+                stderr = stderrText,
                 errorCode = when {
                     injectDenied -> "ERR_SHIZUKU_INJECT_DENIED"
                     code != 0 -> "ERR_SHELL_NON_ZERO"
@@ -203,8 +224,42 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
         } catch (e: Exception) {
             ShellResult(ok = false, exitCode = -1, stderr = e.message ?: "执行异常", errorCode = "ERR_SHELL_EXCEPTION")
         } finally {
-            activeProcess.compareAndSet(proc, null)
+            proc?.let { activeProcesses.remove(it) }
         }
+    }
+
+    private fun readOutputAsync(
+        input: InputStream,
+        maxRetainedBytes: Int,
+        streamName: String,
+        output: AtomicReference<ByteArray>,
+        failure: AtomicReference<Throwable?>,
+    ): Thread = Thread {
+        try {
+            output.set(drainOutput(input, maxRetainedBytes))
+        } catch (e: Exception) {
+            failure.compareAndSet(null, e)
+        }
+    }.apply {
+        name = "ds-on-andr-$streamName"
+        isDaemon = true
+        start()
+    }
+
+    private fun drainOutput(input: InputStream, maxRetainedBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream(maxRetainedBytes.coerceAtLeast(0))
+        val buffer = ByteArray(8192)
+        var remaining = maxRetainedBytes
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (remaining > 0) {
+                val retained = minOf(count, remaining)
+                output.write(buffer, 0, retained)
+                remaining -= retained
+            }
+        }
+        return output.toByteArray()
     }
 
     private fun parseUiXml(xml: String): UiNodeTree {
