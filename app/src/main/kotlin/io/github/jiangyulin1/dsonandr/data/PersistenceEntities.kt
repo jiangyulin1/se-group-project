@@ -100,3 +100,15 @@ data class ApprovalRecordEntity(
     val createdAt: Long,
     val resolvedAt: Long? = null,
 )
+
+@Entity(tableName = "model_profiles", indices = [Index(value = ["isActive"])])
+data class ModelProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val presetId: String,
+    val baseUrl: String,
+    val modelId: String,
+    val maxContextTurns: Int = 12,
+    val isActive: Boolean = false,
+    val updatedAt: Long,
+)

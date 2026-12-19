@@ -105,3 +105,21 @@ interface ApprovalRecordDao {
     @Query("UPDATE approval_records SET decision = :decision, resolvedAt = :resolvedAt WHERE approvalId = :approvalId AND decision IS NULL")
     suspend fun resolve(approvalId: String, decision: String, resolvedAt: Long): Int
 }
+
+@Dao
+interface ModelProfileDao {
+    @Upsert
+    suspend fun upsert(profile: ModelProfileEntity)
+
+    @Query("SELECT * FROM model_profiles ORDER BY isActive DESC, updatedAt DESC")
+    suspend fun getAll(): List<ModelProfileEntity>
+
+    @Query("SELECT * FROM model_profiles WHERE isActive = 1 LIMIT 1")
+    suspend fun getActive(): ModelProfileEntity?
+
+    @Query("UPDATE model_profiles SET isActive = CASE WHEN id = :profileId THEN 1 ELSE 0 END")
+    suspend fun setActive(profileId: String)
+
+    @Query("DELETE FROM model_profiles WHERE id = :profileId")
+    suspend fun deleteById(profileId: String)
+}
