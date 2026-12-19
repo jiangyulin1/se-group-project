@@ -13,8 +13,9 @@ import androidx.room.RoomDatabase
         SkillEntity::class,
         ToolDecisionCacheEntity::class,
         ApprovalRecordEntity::class,
+        ModelProfileEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun skillDao(): SkillDao
     abstract fun toolDecisionCacheDao(): ToolDecisionCacheDao
     abstract fun approvalRecordDao(): ApprovalRecordDao
+    abstract fun modelProfileDao(): ModelProfileDao
 
     companion object {
         @Volatile
@@ -34,7 +36,9 @@ abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "ds-on-andr.db",
-            ).build().also { instance = it }
+            ).fallbackToDestructiveMigration(dropAllTables = true)
+                .build()
+                .also { instance = it }
         }
     }
 }
