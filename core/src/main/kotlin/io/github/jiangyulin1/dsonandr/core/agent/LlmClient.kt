@@ -303,7 +303,7 @@ class OpenAiCompatLlmClient(
     }
 
     private fun normalizeCompletionsUrl(baseUrl: String): String {
-        val clean = baseUrl.trim().trimEnd('/')
+        val clean = baseUrl.trim().trimEnd('/').removeSuffix("/anthropic")
         return when {
             clean.endsWith("/chat/completions") -> clean
             clean.endsWith("/v1") -> "$clean/chat/completions"

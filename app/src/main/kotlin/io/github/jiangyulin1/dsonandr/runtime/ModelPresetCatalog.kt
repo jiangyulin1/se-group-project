@@ -12,7 +12,7 @@ data class ModelPreset(
 /** OpenAI 兼容模型通道预设目录，供配置窗一键填充。 */
 object ModelPresetCatalog {
     val presets: List<ModelPreset> = listOf(
-        ModelPreset("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "deepseek-chat"),
+        ModelPreset("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "deepseek-flash"),
         ModelPreset("chatanywhere", "ChatAnywhere (OpenAI 兼容)", "https://api.chatanywhere.tech/v1", "deepseek-v4-pro"),
         ModelPreset("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
         ModelPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "deepseek/deepseek-chat"),
@@ -25,7 +25,7 @@ object ModelPresetCatalog {
         name = "DeepSeek 官方",
         presetId = "deepseek",
         baseUrl = "https://api.deepseek.com",
-        modelId = "deepseek-chat",
+        modelId = "deepseek-flash",
         maxContextTurns = 12,
         isActive = true,
     )
