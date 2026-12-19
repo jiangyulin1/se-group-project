@@ -23,7 +23,7 @@
 | [01-需求分析与用户故事](docs/01-需求分析与用户故事.md) | 研究背景、UML 用例图、11 项结构化用户故事及非功能性指标 |
 | [02-产品功能与界面设计](docs/02-产品功能与界面设计.md) | DeepSeek 极简设计语言规范、抽屉与双配置窗、`@`/`/` 交互、后台审批与子智能体面板 |
 | [03-系统架构与UML建模](docs/03-系统架构与UML建模.md) | 分层面向对象架构、核心类图、多会话与子智能体协同顺序图、包归属划分 |
-| [04-数据库设计](docs/04-数据库设计.md) | Room (SQLite) 概念模型 E-R、逻辑模型、6 张核心物理表结构与索引约束 |
+| [04-数据库设计](docs/04-数据库设计.md) | Room (SQLite) 概念模型 E-R、逻辑模型、7 张核心物理表结构（含审批记录与模型方案表）与索引约束 |
 | [05-接口与工具协议设计](docs/05-接口与工具协议设计.md) | OpenAI 兼容流式 API 规范、Shizuku UserService AIDL 协议与结构化工具契约 |
 | [06-智能体设计专章](docs/06-智能体设计专章.md) | 第 16 章专章：感知-决策-执行闭环、4 层上下文与 Skill 路由、资源仲裁、缓存与伦理风险 |
 | [07-测试计划与白盒黑盒用例](docs/07-测试计划与白盒黑盒用例.md) | 白盒流图与环形复杂度、黑盒等价类用例、MockShizukuAgent 决策正确性验证 |
@@ -32,37 +32,48 @@
 
 ---
 
-## 工程目录规划
+## 工程目录结构
 
 ```text
 ds-on-andr/
-├── app/
-│   └── src/
-│       ├── main/kotlin/io/github/jiangyulin1/dsonandr/
-│       │   ├── agent/           # AgentRuntimeCoordinator、CoordinatorAgent、SubAgent、ContextAssembler、SkillLoader
-│       │   ├── tools/           # FileTool、AppPermTool、DebugTool、UiActionTool、PackageOpsTool
-│       │   ├── channel/         # PrivilegedChannel、ShizukuChannel、ShizukuUserService、ShizukuUiDriver
-│       │   ├── safety/          # SafetyGate、DeviceResourceArbitrator、BlacklistPolicy
-│       │   ├── data/            # Room Database、Entity、DAO、EncryptedKeyStore
-│       │   └── ui/              # MainConsoleScreen、SessionWorkbenchDrawer、ConfigModals、MentionSlashSheet
-│       ├── main/aidl/           # IPrivilegedDaemon.aidl
-│       ├── main/assets/skills/  # 模块化 SKILL.md 技能规范
-│       └── test/                # JVM 单元测试与 MockShizukuAgent 决策回归测试
-├── docs/                        # 工程设计文档与 UML 模型
-└── .github/workflows/           # CI 自动化测试与 APK 构建流水线
+├── core/                        # 纯 Kotlin JVM 核心领域与多智能体引擎模块（支持无 SDK 本地单测）
+│   └── src/main/kotlin/io/github/jiangyulin1/dsonandr/core/
+│       ├── agent/               # AgentRuntimeCoordinator、CoordinatorAgent、SubAgent、ContextAssembler、SkillLoader、LlmClient
+│       ├── channel/             # PrivilegedChannel 接口与 MockShizukuChannel 回归桩
+│       ├── model/               # 领域模型、工具调用与事件协议
+│       ├── safety/              # DefaultSafetyGate、DeviceResourceArbitrator、BlacklistPolicy
+│       └── tools/               # BuiltinToolCatalog（19 项结构化工具契约与执行器）
+├── app/                         # Android 宿主应用模块（Jetpack Compose + Room + Shizuku 13.1.5）
+│   └── src/main/
+│       ├── aidl/                # IPrivilegedDaemon.aidl（Shizuku UserService 跨进程契约）
+│       ├── assets/skills/       # 4 份内置 SKILL.md 领域操作规范
+│       └── kotlin/io/github/jiangyulin1/dsonandr/
+│           ├── channel/         # ShizukuChannel、ShizukuUserService（daemon=true 常驻守护）
+│           ├── data/            # AppDatabase（7 张 Room 表）、DAO、RoomStores、EncryptedKeyStore
+│           ├── runtime/         # AppContainer、ConsoleUiStateHolder、AgentHostService、ModelPresetCatalog
+│           └── ui/              # MainActivity、MainConsoleScreen、ConfigModals、MentionSlashSheet
+├── docs/                        # 8 份全生命周期软件工程文档、UML 建模与开发归档日志
+└── .github/workflows/ci.yml     # CI 自动化测试（:core:test）与 Android Debug APK 构建流水线
 ```
 
 ---
 
-## 一键构建与验证（工程初始化后执行）
+## 一键构建与验证
 
 ```bash
-# 运行全部 JVM 单元测试与智能体决策验证
-./gradlew testDebugUnitTest
+# 1. 运行纯 Kotlin 核心模块单元测试与智能体决策验证（无需 Android SDK）
+./gradlew :core:test
 
-# 构建 Debug 安装包
-./gradlew assembleDebug
+# 2. 构建 Android Debug 安装包（需配置 ANDROID_HOME 或通过 GitHub Actions CI 自动构建）
+./gradlew :app:assembleDebug
 
-# 安装至已开启无线调试与 Shizuku 的测试设备
+# 3. 安装至已开启无线调试与 Shizuku 的测试设备
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+---
+
+## 当前里程碑状态（`v0.9.0` 归档基线）
+
+- **CI 流水线状态**：`:core:test` 与 `:app:assembleDebug` 均稳定通过（最新归档构建 CI Run `50495401577`）。
+- **真机验收基线**：已在 **Xiaomi 15（Android 16 / API 36 / HyperOS OS3.0）** 上通过无线调试与 Shizuku（`UID 2000`）完成冷启动、常驻守护自检、保活白名单自举、`deepseek-flash` 直连、存储巡检、权限与 `AppOps` 审计、高危审批双分支及配置文件 Diff 原子写回（含 `.bak` 备份）全链路验收。详细实测记录见 [docs/07-测试计划与白盒黑盒用例.md](docs/07-测试计划与白盒黑盒用例.md) 与 [docs/devlog/2026-12-19-v0.9.0-archive.md](docs/devlog/2026-12-19-v0.9.0-archive.md)。
