@@ -117,6 +117,18 @@ fun MainConsoleScreen(container: AppContainer) {
 
     LaunchedEffect(Unit) {
         refreshChannel()
+        val (savedProfile, savedKey) = container.loadActiveModelConfig()
+        currentProfile = savedProfile
+        currentApiKey = savedKey
+    }
+
+    LaunchedEffect(Unit) {
+        container.shizukuStateTicks.collect {
+            channelStatus = container.privilegedChannel.status()
+        }
+    }
+
+    LaunchedEffect(Unit) {
         container.runtimeCoordinator.events.collect { ev ->
             when (ev) {
                 is AgentEvent.SubAgentUpdated -> {
@@ -482,6 +494,9 @@ fun MainConsoleScreen(container: AppContainer) {
                 currentProfile = prof
                 currentApiKey = key
                 showModelModal = false
+                scope.launch {
+                    container.saveActiveModelConfig(prof, key)
+                }
             },
             onDismiss = { showModelModal = false },
         )

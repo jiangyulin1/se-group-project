@@ -20,12 +20,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.HttpURLConnection
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
-import java.time.Duration
 
 data class LlmToolCall(
     val id: String,
@@ -66,13 +63,13 @@ interface LlmClient {
 }
 
 /**
- * 基于标准 JDK HttpClient 的 OpenAI Chat Completions 兼容流式客户端，
- * 支持 DeepSeek 官方、ChatAnywhere、硅基流动、OpenRouter 及本地 Ollama。
+ * 基于标准 `HttpURLConnection` 的 OpenAI Chat Completions 兼容流式客户端，
+ * 同时兼容桌面 JVM 与 Android ART 运行时，支持 DeepSeek 官方、ChatAnywhere、硅基流动、OpenRouter 及本地 Ollama。
  */
 class OpenAiCompatLlmClient(
-    private val httpClient: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .build(),
+    private val connectTimeoutMs: Int = 15_000,
+    private val streamReadTimeoutMs: Int = 90_000,
+    private val probeReadTimeoutMs: Int = 20_000,
 ) : LlmClient {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -84,61 +81,71 @@ class OpenAiCompatLlmClient(
         tools: List<ToolSchema>,
     ): Flow<LlmStreamEvent> = flow {
         val endpoint = normalizeCompletionsUrl(profile.baseUrl)
-        val body = buildRequestPayload(profile.modelId, messages, tools, stream = true)
+        val bodyBytes = buildRequestPayload(profile.modelId, messages, tools, stream = true)
+            .toString()
+            .toByteArray(StandardCharsets.UTF_8)
 
-        val request = HttpRequest.newBuilder()
-            .uri(URI.create(endpoint))
-            .timeout(Duration.ofSeconds(90))
-            .header("Content-Type", "application/json")
-            .header("Accept", "text/event-stream")
-            .apply {
-                if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
-            }
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
-            .build()
-
-        val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        if (response.statusCode() !in 200..299) {
-            val errBody = response.body().bufferedReader(StandardCharsets.UTF_8).readText()
-            throw IllegalStateException("LLM HTTP ${response.statusCode()}: ${errBody.take(300)}")
+        val conn = (URI.create(endpoint).toURL().openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = connectTimeoutMs
+            readTimeout = streamReadTimeoutMs
+            doInput = true
+            doOutput = true
+            useCaches = false
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "text/event-stream")
+            if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
         }
 
-        val contentBuilder = StringBuilder()
-        val toolCallBuilders = linkedMapOf<Int, MutableToolCallBuilder>()
+        try {
+            conn.outputStream.use { it.write(bodyBytes) }
+            val statusCode = conn.responseCode
+            if (statusCode !in 200..299) {
+                val errStream = conn.errorStream ?: conn.inputStream
+                val errBody = errStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("LLM HTTP $statusCode: ${errBody.take(300)}")
+            }
 
-        BufferedReader(InputStreamReader(response.body(), StandardCharsets.UTF_8)).use { reader ->
-            var line: String? = reader.readLine()
-            while (line != null) {
-                val trimmed = line.trim()
-                if (trimmed.startsWith("data:")) {
-                    val payload = trimmed.removePrefix("data:").trim()
-                    if (payload == "[DONE]") break
-                    if (payload.isNotEmpty()) {
-                        parseSseChunk(payload, contentBuilder, toolCallBuilders).forEach { emit(it) }
+            val contentBuilder = StringBuilder()
+            val toolCallBuilders = linkedMapOf<Int, MutableToolCallBuilder>()
+
+            BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                var line: String? = reader.readLine()
+                while (line != null) {
+                    val trimmed = line.trim()
+                    if (trimmed.startsWith("data:")) {
+                        val payload = trimmed.removePrefix("data:").trim()
+                        if (payload == "[DONE]") break
+                        if (payload.isNotEmpty()) {
+                            parseSseChunk(payload, contentBuilder, toolCallBuilders).forEach { emit(it) }
+                        }
                     }
+                    line = reader.readLine()
                 }
-                line = reader.readLine()
             }
-        }
 
-        val finalCalls = toolCallBuilders.entries
-            .sortedBy { it.key }
-            .map { it.value.build() }
+            val finalCalls = toolCallBuilders.entries
+                .sortedBy { it.key }
+                .map { it.value.build() }
 
-        emit(
-            LlmStreamEvent.Completed(
-                LlmMessage(
-                    role = "assistant",
-                    content = contentBuilder.toString().ifEmpty { null },
-                    toolCalls = finalCalls,
+            emit(
+                LlmStreamEvent.Completed(
+                    LlmMessage(
+                        role = "assistant",
+                        content = contentBuilder.toString().ifEmpty { null },
+                        toolCalls = finalCalls,
+                    ),
                 ),
-            ),
-        )
+            )
+        } finally {
+            conn.disconnect()
+        }
     }.flowOn(Dispatchers.IO)
 
     override suspend fun probeConnection(profile: ModelProfile, apiKey: String): ProbeConnectionResult =
         withContext(Dispatchers.IO) {
             val start = System.currentTimeMillis()
+            var conn: HttpURLConnection? = null
             try {
                 val endpoint = normalizeCompletionsUrl(profile.baseUrl)
                 val probeTool = ToolSchema(
@@ -149,31 +156,37 @@ class OpenAiCompatLlmClient(
                         put("properties", buildJsonObject {})
                     },
                 )
-                val payload = buildRequestPayload(
+                val payloadBytes = buildRequestPayload(
                     modelId = profile.modelId,
                     messages = listOf(LlmMessage(role = "user", content = "Reply with OK")),
                     tools = listOf(probeTool),
                     stream = false,
                     maxTokens = 16,
-                )
-                val request = HttpRequest.newBuilder()
-                    .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(20))
-                    .header("Content-Type", "application/json")
-                    .apply {
-                        if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
-                    }
-                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
-                    .build()
+                ).toString().toByteArray(StandardCharsets.UTF_8)
 
-                val resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                conn = (URI.create(endpoint).toURL().openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = probeReadTimeoutMs
+                    doInput = true
+                    doOutput = true
+                    useCaches = false
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
+                }
+                conn.outputStream.use { it.write(payloadBytes) }
+
+                val statusCode = conn.responseCode
                 val latency = System.currentTimeMillis() - start
-                if (resp.statusCode() in 200..299) {
-                    val root = json.parseToJsonElement(resp.body()).jsonObject
+                val respStream = if (statusCode in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val respBody = respStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+                if (statusCode in 200..299) {
+                    val root = json.parseToJsonElement(respBody).jsonObject
                     val hasChoices = root["choices"]?.jsonArray?.isNotEmpty() == true
                     ProbeConnectionResult(
                         ok = hasChoices,
-                        httpStatus = resp.statusCode(),
+                        httpStatus = statusCode,
                         latencyMs = latency,
                         supportsToolCalling = true,
                         message = if (hasChoices) "连接成功 (${latency}ms)" else "响应缺少 choices 字段",
@@ -181,10 +194,10 @@ class OpenAiCompatLlmClient(
                 } else {
                     ProbeConnectionResult(
                         ok = false,
-                        httpStatus = resp.statusCode(),
+                        httpStatus = statusCode,
                         latencyMs = latency,
                         supportsToolCalling = false,
-                        message = "HTTP ${resp.statusCode()}: ${resp.body().take(200)}",
+                        message = "HTTP $statusCode: ${respBody.take(200)}",
                     )
                 }
             } catch (e: Exception) {
@@ -195,6 +208,8 @@ class OpenAiCompatLlmClient(
                     supportsToolCalling = false,
                     message = e.message ?: "连接异常",
                 )
+            } finally {
+                conn?.disconnect()
             }
         }
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.jiangyulin1.dsonandr.core.model.ChannelState
 import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
 import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
 import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
@@ -66,6 +67,17 @@ fun ShizukuConfigModal(
                     Text(text = channelStatus.message, style = MaterialTheme.typography.bodySmall)
                 }
 
+                if (channelStatus.state == ChannelState.UNAUTHORIZED) {
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        onClick = {
+                            val requested = container.shizukuChannel.requestPermission()
+                            probeLog = if (requested) "已调起 Shizuku 授权弹窗，请在系统提示中点击始终允许" else "Shizuku Binder 未就绪"
+                        },
+                    ) { Text("请求 Shizuku 授权") }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         enabled = !busy,
@@ -92,8 +104,7 @@ fun ShizukuConfigModal(
                     onClick = {
                         busy = true
                         scope.launch {
-                            val cmd = "dumpsys deviceidle whitelist +io.github.jiangyulin1.dsonandr && cmd appops set io.github.jiangyulin1.dsonandr RUN_ANY_IN_BACKGROUND allow"
-                            val res = container.privilegedChannel.execCommandJson(cmd, 10_000L)
+                            val res = container.shizukuChannel.bootstrapKeepAlive()
                             probeLog = if (res.ok) "后台保活白名单自举完成" else "保活自举失败: ${res.stderr}"
                             busy = false
                         }

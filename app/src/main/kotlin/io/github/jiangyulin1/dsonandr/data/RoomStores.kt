@@ -37,6 +37,8 @@ class RoomDecisionCacheStore(private val dao: ToolDecisionCacheDao) : DecisionCa
 class RoomPersistenceModule(database: AppDatabase) : PersistenceModuleContract {
     private val auditStore = RoomAuditSnapshotStore(database.auditSnapshotDao())
     private val decisionCacheStore = RoomDecisionCacheStore(database.toolDecisionCacheDao())
+    val modelProfileDao: ModelProfileDao = database.modelProfileDao()
+    val approvalRecordDao: ApprovalRecordDao = database.approvalRecordDao()
 
     override fun auditSnapshotStore(): AuditSnapshotStore = auditStore
     override fun decisionCacheStore(): DecisionCacheStore = decisionCacheStore
