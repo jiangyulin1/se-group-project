@@ -26,14 +26,38 @@ data class BlacklistPolicy(
 ) {
     fun isTargetForbidden(target: String?, isWriteOrReadRestricted: Boolean): Boolean {
         if (target.isNullOrBlank()) return false
-        val normalized = target.trim()
-        if (forbiddenPathPrefixes.any { normalized == it || normalized.startsWith("$it/") }) {
+        val normalized = target.trim().replace('\\', '/')
+        val pathSegments = normalized.split('/')
+        if (pathSegments.any { it == ".." }) {
             return true
         }
-        if (isWriteOrReadRestricted && normalized in protectedPackages) {
+        val canonicalPath = normalizeAbsolutePath(normalized)
+        if (canonicalPath != null && forbiddenPathPrefixes.any {
+                val prefix = it.replace('\\', '/')
+                canonicalPath == prefix || canonicalPath.startsWith("$prefix/")
+            }
+        ) {
+            return true
+        }
+        if (isWriteOrReadRestricted && protectedPackages.any { it.equals(normalized, ignoreCase = true) }) {
             return true
         }
         return false
+    }
+
+    private fun normalizeAbsolutePath(path: String): String? {
+        if (!path.startsWith('/')) return null
+        val segments = mutableListOf<String>()
+        path.split('/').forEach { segment ->
+            when (segment) {
+                "", "." -> Unit
+                ".." -> {
+                    if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
+                }
+                else -> segments += segment
+            }
+        }
+        return "/" + segments.joinToString("/")
     }
 }
 
@@ -97,16 +121,14 @@ class DefaultSafetyGate(
     ): GateDecision {
         val target = invocation.targetEntity ?: tool.extractTargetEntity(invocation.arguments)
         val checkPackageBlacklist = tool.riskLevel != RiskLevel.LOW || tool.name == "ui_launch_app"
-        if (context.blacklistPolicy.isTargetForbidden(target, checkPackageBlacklist) ||
-            (invocation.toolName == "file_list" && target?.contains("..") == true)
-        ) {
+        if (context.blacklistPolicy.isTargetForbidden(target, checkPackageBlacklist)) {
             return GateDecision.HardBlock(
                 errorCode = "ERR_SAFETY_BLOCKED_BLACKLIST",
                 reason = "目标 [$target] 命中系统核心包、金融应用或受限分区黑名单，已拦截。",
             )
         }
 
-        if (invocation.isSensitiveUiDetected || invocation.toolName == "ui_input" && target == "password") {
+        if (invocation.isSensitiveUiDetected || tool.name == "ui_input" && target == "password") {
             return GateDecision.SensitiveHandoff(
                 errorCode = "ERR_SAFETY_SENSITIVE_UI",
                 reason = "检测到密码、验证码或支付敏感界面，已暂停自动操作并交还人工接管。",
