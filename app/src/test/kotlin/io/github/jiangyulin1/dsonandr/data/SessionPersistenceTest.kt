@@ -96,7 +96,8 @@ class SessionPersistenceTest {
         val message=ChatMessage("m","s",ChatRole.USER,"hello",createdAt=1)
         store.save(summary,message)
         store.delete("s")
-        store.save(summary.copy(updatedAt=2),message.copy(id="late"))
+        try { store.save(summary.copy(updatedAt=2),message.copy(id="late")); fail("late save must fail") }
+        catch (_: IllegalStateException) { }
         assertNull(db.sessionDao().getById("s"))
         assertTrue(db.chatMessageDao().getForSession("s").isEmpty())
     }

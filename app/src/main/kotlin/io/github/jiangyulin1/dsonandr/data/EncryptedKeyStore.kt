@@ -48,10 +48,26 @@ class EncryptedKeyStore internal constructor(
         else prefs.getString("key_$profileId", "").orEmpty()
     }
 
+    @Synchronized
+    fun hasReference(reference: String): Boolean = securely { prefs.contains("origin_$reference") }
+
+    @Synchronized
+    fun deleteProfileKeys(profileId: String) = securely {
+        val versionPrefix="${profileId.length}:$profileId:"
+        val editor=prefs.edit()
+        prefs.all.keys.filter { it == "key_$profileId" || it == "origin_$profileId" ||
+            it.startsWith("key_$versionPrefix") || it.startsWith("origin_$versionPrefix") }.forEach { editor.remove(it) }
+        check(editor.commit())
+        check(legacyPreferences.edit().remove("key_$profileId").commit())
+    }
+
     /** Migrate only against an existing saved profile, before its endpoint can be edited. */
     @Synchronized
     fun migrateLegacy(profileId: String, savedBaseUrl: String) = securely {
-        if (prefs.contains("origin_$profileId")) return@securely
+        if (prefs.contains("origin_$profileId")) {
+            check(legacyPreferences.edit().remove("key_$profileId").commit())
+            return@securely
+        }
         val oldKey = prefs.getString("key_$profileId", null)
             ?: legacyPreferences.getString("key_$profileId", null)
             ?: return@securely

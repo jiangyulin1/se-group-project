@@ -197,13 +197,15 @@ class AgentRuntimeCoordinator(
 
     suspend fun deleteSession(sessionId: String) {
         awaitRestored()
-        val job = runningJobs[sessionId]
-        cancelSession(sessionId)
-        job?.join()
-        sessionPersistence.delete(sessionId)
         deleted += sessionId
-        sessions.remove(sessionId)
-        publishSummaries()
+        try {
+            val job = runningJobs[sessionId]
+            cancelSession(sessionId)
+            job?.join()
+            sessionPersistence.delete(sessionId)
+            sessions.remove(sessionId)
+            publishSummaries()
+        } catch (e: Exception) { deleted -= sessionId; throw e }
     }
 
     suspend fun emergencyStopAllUiTasks() {

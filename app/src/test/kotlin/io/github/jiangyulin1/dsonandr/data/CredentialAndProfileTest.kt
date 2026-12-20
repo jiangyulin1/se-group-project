@@ -84,7 +84,7 @@ class CredentialAndProfileTest {
         } catch (_: KeyStorageException) { }
         assertNull(db.modelProfileDao().getById("two"))
         assertEquals("one", db.modelProfileDao().getActive()!!.id)
-        assertEquals("fake-one", keys.getApiKey("one", "https://one.example"))
+        assertEquals("fake-one", RoomModelProfileStore(db,keys).load("one").second)
     }
 
     @Test fun mismatchedCredentialOriginIsRejectedBeforeWriting() = runBlocking {
@@ -95,5 +95,22 @@ class CredentialAndProfileTest {
         } catch (_: IllegalArgumentException) { }
         assertTrue(store.list().isEmpty())
         assertTrue(secure.all.isEmpty())
+    }
+
+    @Test fun databaseFailureCannotReplaceTheOldCredentialVersionOrDeleteItsKey() = runBlocking {
+        val store=RoomModelProfileStore(db,keys)
+        store.saveAndActivate(profile("one"),"fake-original","https://one.example")
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER reject_profile_update BEFORE UPDATE ON model_profiles BEGIN SELECT RAISE(ABORT,'test database failure'); END")
+        try {
+            store.saveAndActivate(profile("one"),"fake-replacement","https://one.example")
+            fail("expected SQL failure")
+        } catch (_: android.database.sqlite.SQLiteException) { }
+        assertEquals("fake-original",store.load("one").second)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_profile_update")
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER reject_profile_delete BEFORE DELETE ON model_profiles BEGIN SELECT RAISE(ABORT,'test delete failure'); END")
+        try { store.delete("one"); fail("expected delete failure") }
+        catch (_: android.database.sqlite.SQLiteException) { }
+        assertEquals("fake-original",store.load("one").second)
+        assertNotNull(db.modelProfileDao().getById("one"))
     }
 }

@@ -15,6 +15,12 @@ interface AppSettingsDao {
 
     @Upsert
     suspend fun put(setting: AppSettingEntity)
+
+    @Query("SELECT * FROM app_settings WHERE `key` LIKE 'pending_key_cleanup:%' ORDER BY updatedAt")
+    suspend fun pendingKeyCleanup(): List<AppSettingEntity>
+
+    @Query("DELETE FROM app_settings WHERE `key`=:key")
+    suspend fun delete(key: String)
 }
 
 @Dao

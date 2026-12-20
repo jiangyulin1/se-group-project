@@ -30,7 +30,7 @@ class RoomSessionStore(private val database: AppDatabase) : SessionPersistence {
     }
 
     override suspend fun save(summary: SessionSummary, message: ChatMessage?) = writes.withLock {
-        if (summary.sessionId in deleted) return@withLock
+        check(summary.sessionId !in deleted) { "会话已删除，拒绝迟到的记录写入" }
         require(message == null || message.sessionId == summary.sessionId)
         database.withTransaction {
             database.sessionDao().upsert(SessionEntity(summary.sessionId,summary.title,summary.state.name,

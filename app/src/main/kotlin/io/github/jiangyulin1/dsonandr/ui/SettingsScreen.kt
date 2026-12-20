@@ -214,12 +214,16 @@ fun SettingsScreen(
                         }) { Text(if (saved.id == currentProfile.id) "使用中" else "切换") }
                         TextButton(onClick = {
                             scope.launch {
+                                var removed=false
                                 try {
-                                    withContext(Dispatchers.IO) { container.modelProfiles.delete(saved.id) }
+                                    val cleaned=withContext(Dispatchers.IO) { container.modelProfiles.delete(saved.id) }
+                                    removed=true
+                                    onModelChanged(ModelPresetCatalog.defaultProfile(),"")
                                     val (profile, key) = container.loadActiveModelConfig()
                                     onModelChanged(profile, key)
                                     savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
-                                } catch (_: Exception) { modelFeedback = "删除失败，原方案未切换" }
+                                    modelFeedback=if (cleaned) "方案及密钥已删除" else "方案已删除；密钥清理暂未成功，恢复系统密钥服务后会自动重试"
+                                } catch (_: Exception) { modelFeedback = if (removed) "方案已删除，但其余配置读取失败，请重新选择方案" else "删除失败，原方案未切换" }
                             }
                         }) { Text("删除") }
                     }

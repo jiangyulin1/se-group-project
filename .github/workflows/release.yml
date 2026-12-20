@@ -1,0 +1,58 @@
+name: Build signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: Release version name
+        required: true
+        default: "1.0.3"
+      version_code:
+        description: Android version code, greater than previous releases
+        required: true
+        default: "10300"
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/team-release.jks
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+      RELEASE_VERSION_NAME: ${{ inputs.version_name }}
+      RELEASE_VERSION_CODE: ${{ inputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Accept Android SDK licenses
+        run: |
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
+      - name: Validate release inputs and prepare team signing material
+        run: python3 tools/prepare_release.py
+      - name: Test and build signed Release
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease "-PreleaseVersionName=$RELEASE_VERSION_NAME" "-PreleaseVersionCode=$RELEASE_VERSION_CODE"
+      - name: Verify archived schemas
+        run: python3 tools/verify_database_schemas.py
+      - name: Verify signed APK and expected release certificate
+        run: python3 tools/verify_apk.py --apk app/build/outputs/apk/release/app-release.apk --sdk "$ANDROID_HOME" --version-name "$RELEASE_VERSION_NAME" --version-code "$RELEASE_VERSION_CODE" --expected-certificate "$ANDROID_RELEASE_CERT_SHA256"
+      - name: Upload verified signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ds-on-andr-signed-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+      - name: Remove signing material
+        if: always()
+        run: python3 -c "import os; from pathlib import Path; Path(os.environ['ANDROID_KEYSTORE_PATH']).unlink(missing_ok=True)"

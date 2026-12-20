@@ -2,9 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main, dev, "feat/**", "fix/**"]
+    branches: [main, dev, "feat/**", "fix/**", "codex/**", "docs/**", "release/**"]
   pull_request:
     branches: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   core-jvm-test:
@@ -29,7 +36,7 @@ jobs:
             core/build/reports/tests/test/
 
   android-build:
-    name: Android Debug APK Build
+    name: Android Tests and APK Builds
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,8 +49,14 @@ jobs:
           SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
           if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
       - uses: gradle/actions/setup-gradle@v4
-      - name: Test Room persistence and assemble Debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: Test persistence and assemble Debug and unsigned Release APKs
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Verify committed Room schemas match generated output
+        run: python3 tools/verify_database_schemas.py
+      - name: Verify unsigned Release size, identity and version
+        run: python3 tools/verify_apk.py --apk app/build/outputs/apk/release/app-release-unsigned.apk --sdk "$ANDROID_HOME" --version-name 1.0.3-dev --version-code 10300
+      - name: Exercise signing verification with the disposable Debug certificate
+        run: python3 tools/verify_signing_pipeline.py --sdk "$ANDROID_HOME"
       - name: Upload database schemas and test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -58,3 +71,8 @@ jobs:
         with:
           name: ds-on-andr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Upload unsigned Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ds-on-andr-unsigned-release-apk
+          path: app/build/outputs/apk/release/*-unsigned.apk
