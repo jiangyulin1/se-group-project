@@ -67,20 +67,17 @@ class AgentHostService : Service() {
         }
 
         serviceScope.launch {
-            var notified = emptySet<Int>()
+            var notified = emptySet<String>()
             runtime.pendingApprovalRequests.collect { requests ->
                 val background = requests.filter { !it.foreground }
-                val currentIds = background.map { it.approvalId.hashCode() }.toSet()
-                (notified - currentIds).forEach { nm.cancel(it) }
+                val currentIds = background.map { it.approvalId }.toSet()
+                (notified - currentIds).forEach { nm.cancel(it,APPROVAL_NOTIFICATION_ID) }
                 notified = currentIds
                 for (request in background) {
-                    val openIntent = Intent(this@AgentHostService, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                        putExtra(EXTRA_SESSION_ID, request.sessionId)
-                    }
+                    val openIntent = approvalIntent(this@AgentHostService,request.sessionId,request.approvalId)
                     val pi = PendingIntent.getActivity(
                         this@AgentHostService,
-                        request.approvalId.hashCode(),
+                        0,
                         openIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     )
@@ -91,9 +88,10 @@ class AgentHostService : Service() {
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setAutoCancel(true)
                         .setOnlyAlertOnce(true)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                         .setContentIntent(pi)
                         .build()
-                    nm.notify(request.approvalId.hashCode(), notification)
+                    nm.notify(request.approvalId,APPROVAL_NOTIFICATION_ID,notification)
                 }
             }
         }
@@ -159,5 +157,13 @@ class AgentHostService : Service() {
         private const val CHANNEL_ONGOING_ID = "ds_on_andr_ongoing"
         private const val CHANNEL_APPROVAL_ID = "ds_on_andr_approval"
         private const val ONGOING_NOTIFICATION_ID = 1001
+        private const val APPROVAL_NOTIFICATION_ID = 1002
+
+        internal fun approvalIntent(context: Context, sessionId: String, approvalId: String): Intent =
+            Intent(context,MainActivity::class.java).apply {
+                flags=Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                data=android.net.Uri.Builder().scheme("dsonandr").authority("approval").appendPath(approvalId).build()
+                putExtra(EXTRA_SESSION_ID,sessionId)
+            }
     }
 }

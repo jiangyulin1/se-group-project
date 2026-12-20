@@ -171,7 +171,7 @@ object BuiltinToolCatalog {
         override val lockKind = ResourceLockKind.PACKAGE_WRITE
         override val schema = ToolSchema(
             name = name,
-            description = "删除指定缓存文件或目录，必须经过用户高危确认",
+            description = "删除指定缓存文件或目录；默认高危确认，始终核对实际目标与完整清单",
             parameters = simpleObjSchema(listOf("path")) {
                 put("path", propStr("待删除路径"))
             },
@@ -467,7 +467,7 @@ object BuiltinToolCatalog {
         override val riskLevel = RiskLevel.HIGH
         override val schema = ToolSchema(
             name = name,
-            description = "兜底非交互 Android sh 命令执行（UTF-8 <= 2048 字节，强制逐条确认）",
+            description = "校验后执行单条诊断命令；常见写命令转入结构化工具审批。不支持解释器、组合命令或重定向，UTF-8 <= 2048 字节，始终逐条确认",
             parameters = simpleObjSchema(listOf("command")) {
                 put("command", propStr("Android sh 命令"))
                 put("timeout_ms", propInt("超时毫秒，100-60000"))

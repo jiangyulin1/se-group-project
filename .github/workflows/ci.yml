@@ -26,6 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run core tests
         run: ./gradlew :core:test
+      - name: Test APK certificate output validation
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Upload core test reports
         if: always()
         uses: actions/upload-artifact@v4

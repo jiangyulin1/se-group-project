@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     env:
-      ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/team-release.jks
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -55,4 +54,4 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
       - name: Remove signing material
         if: always()
-        run: python3 -c "import os; from pathlib import Path; Path(os.environ['ANDROID_KEYSTORE_PATH']).unlink(missing_ok=True)"
+        run: python3 -c "import os; from pathlib import Path; Path(os.environ.get('ANDROID_KEYSTORE_PATH', os.path.join(os.environ['RUNNER_TEMP'], 'team-release.jks'))).unlink(missing_ok=True)"

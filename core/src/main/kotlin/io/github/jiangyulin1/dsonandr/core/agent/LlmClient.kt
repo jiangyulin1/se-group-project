@@ -80,6 +80,7 @@ class OpenAiCompatLlmClient(
         messages: List<LlmMessage>,
         tools: List<ToolSchema>,
     ): Flow<LlmStreamEvent> = flow {
+        io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint.origin(profile.baseUrl)
         val endpoint = normalizeCompletionsUrl(profile.baseUrl)
         val bodyBytes = buildRequestPayload(profile.modelId, messages, tools, stream = true)
             .toString()
@@ -148,6 +149,7 @@ class OpenAiCompatLlmClient(
             val start = System.currentTimeMillis()
             var conn: HttpURLConnection? = null
             try {
+                io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint.origin(profile.baseUrl)
                 val endpoint = normalizeCompletionsUrl(profile.baseUrl)
                 val probeTool = ToolSchema(
                     name = "ping_probe",
@@ -208,7 +210,7 @@ class OpenAiCompatLlmClient(
                     httpStatus = -1,
                     latencyMs = System.currentTimeMillis() - start,
                     supportsToolCalling = false,
-                    message = e.message ?: "连接异常",
+                    message = "连接异常，请检查服务地址和网络",
                 )
             } finally {
                 conn?.disconnect()

@@ -127,7 +127,7 @@ class ContextAssembler(
         val signature=observationSignature(toolName,args,env)
         val entry=decisionCache.lookup(DecisionCacheStore.computeKey("observation:$toolName",signature),clock()) ?: return@withLock null
         val observation=runCatching { Json.decodeFromString<ReadObservation>(entry.toolPlanSummary) }.getOrNull() ?: return@withLock null
-        observation.result.copy(message="[短时缓存，采集时间 ${observation.collectedAt}，需要最新状态时应重新核验]\n"+observation.result.message,
+        observation.result.copy(message="[短时缓存，距采集约 ${((clock()-observation.collectedAt).coerceAtLeast(0L))/1000} 秒，需要最新状态时应重新核验]\n"+observation.result.message,
             data=buildJsonObject { put("cached",true); put("collectedAt",observation.collectedAt) })
     }
 

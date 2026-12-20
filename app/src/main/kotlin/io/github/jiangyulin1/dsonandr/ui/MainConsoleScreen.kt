@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -128,6 +131,13 @@ fun MainConsoleScreen(container: AppContainer) {
 
     fun refreshChannel() {
         scope.launch { channelStatus = container.privilegedChannel.status() }
+    }
+
+    fun answerApproval(request: GateDecision.ConfirmRequired, decision: ApprovalDecision) {
+        if (!container.runtimeCoordinator.resolveApproval(request.approvalId,decision)) {
+            consoleState.persistenceFeedback="审批已处理或已失效，未重复提交决定"
+        }
+        approvalTechExpanded=false
     }
 
     fun sendPrompt(
@@ -677,16 +687,13 @@ fun MainConsoleScreen(container: AppContainer) {
                         techExpanded = approvalTechExpanded,
                         onToggleTech = { approvalTechExpanded = !approvalTechExpanded },
                         onDeny = {
-                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.DENY)
-                            approvalTechExpanded = false
+                            answerApproval(activeApproval,ApprovalDecision.DENY)
                         },
                         onApprove = {
-                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_ONCE)
-                            approvalTechExpanded = false
+                            answerApproval(activeApproval,ApprovalDecision.ALLOW_ONCE)
                         },
                         onApproveForSession = if (safetyConfiguration.allowSessionWaivers && activeApproval.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.MEDIUM) ({
-                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN)
-                            approvalTechExpanded = false
+                            answerApproval(activeApproval,ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN)
                         }) else null,
                     )
                 }
@@ -991,6 +998,7 @@ private fun PlainApprovalCard(
     onApproveForSession: (() -> Unit)? = null,
 ) {
     var now by remember(approval.approvalId) { mutableStateOf(System.currentTimeMillis()) }
+    var submitted by remember(approval.approvalId) { mutableStateOf(false) }
     LaunchedEffect(approval.approvalId) {
         while (now < approval.expiresAt) { delay(250); now = System.currentTimeMillis() }
     }
@@ -1004,7 +1012,9 @@ private fun PlainApprovalCard(
         append(rawTarget.ifBlank { "当前手机环境" })
         append(" 执行「$friendlyAction」操作。")
         if (rawTool == "file_patch_apply") {
-            append("修改前会自动保留独立备份，随时可在设置中一键撤销。")
+            append("修改前会保留独立备份，可在设置中核对并申请恢复。")
+        } else if (rawTool == "file_delete") {
+            append("删除无法通用恢复，请核对清单与总大小后决定。")
         } else {
             append("操作记录会自动留存。")
         }
@@ -1028,7 +1038,9 @@ private fun PlainApprovalCard(
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFF111827),
             )
-            Text("风险：${approval.riskLevel.name} · 剩余 ${remaining} 秒，超时自动拒绝", fontSize = 12.sp)
+            val risk=when(approval.riskLevel.name) { "LOW" -> "低"; "MEDIUM" -> "中"; else -> "高" }
+            Text("风险：$risk · 剩余 ${remaining} 秒，超时自动拒绝", fontSize = 12.sp)
+            approval.previewDetail.lines().firstOrNull { it.startsWith("总字节数：") }?.let { Text(it,fontSize=12.sp) }
             Text(
                 text = plainSummary,
                 fontSize = 12.sp,
@@ -1046,7 +1058,7 @@ private fun PlainApprovalCard(
                     color = Color.White,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(max=260.dp).verticalScroll(rememberScrollState()),
                 ) {
                     Text(
                         text = approval.previewDetail,
@@ -1060,18 +1072,18 @@ private fun PlainApprovalCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
-                    enabled = remaining > 0,
-                    onClick = onDeny,
+                    enabled = remaining > 0 && !submitted,
+                    onClick = {submitted=true;onDeny()},
                 ) { Text("暂不执行", maxLines = 1) }
                 Button(
                     modifier = Modifier.weight(1f),
-                    enabled = remaining > 0,
+                    enabled = remaining > 0 && !submitted,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    onClick = onApprove,
+                    onClick = {submitted=true;onApprove()},
                 ) { Text("确认执行", maxLines = 1) }
             }
             if (onApproveForSession != null) {
-                TextButton(enabled = remaining > 0, onClick = onApproveForSession) { Text("本会话同工具、同目标允许") }
+                TextButton(enabled = remaining > 0 && !submitted, onClick = {submitted=true;onApproveForSession()}) { Text("本会话同工具、同目标允许") }
             }
         }
     }
