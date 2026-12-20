@@ -48,12 +48,14 @@ import io.github.jiangyulin1.dsonandr.core.model.AuditStatus
 import io.github.jiangyulin1.dsonandr.core.model.ChannelState
 import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
 import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
+import io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint
 import io.github.jiangyulin1.dsonandr.data.AuditSnapshotEntity
 import io.github.jiangyulin1.dsonandr.runtime.AppContainer
 import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /**
  * 全屏「设置与手机增强能力」页：
@@ -68,7 +70,7 @@ fun SettingsScreen(
     currentProfile: ModelProfile,
     currentApiKey: String,
     onRefreshChannel: () -> Unit,
-    onSaveModel: (ModelProfile, String) -> Unit,
+    onModelChanged: (ModelProfile, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -76,6 +78,10 @@ fun SettingsScreen(
     var baseUrl by remember(currentProfile) { mutableStateOf(currentProfile.baseUrl) }
     var modelId by remember(currentProfile) { mutableStateOf(currentProfile.modelId) }
     var apiKey by remember(currentApiKey) { mutableStateOf(currentApiKey) }
+    var credentialBaseUrl by remember(currentProfile) { mutableStateOf(currentProfile.baseUrl) }
+    var editingId by remember(currentProfile) { mutableStateOf(currentProfile.id) }
+    var profileName by remember(currentProfile) { mutableStateOf(currentProfile.name) }
+    var savedProfiles by remember { mutableStateOf<List<ModelProfile>>(emptyList()) }
     var modelFeedback by remember { mutableStateOf("") }
     var testingModel by remember { mutableStateOf(false) }
 
@@ -99,6 +105,7 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         onRefreshChannel()
         reloadAudits()
+        savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
     }
 
     BackHandler(onBack = onBack)
@@ -140,11 +147,48 @@ fun SettingsScreen(
         ) {
             // 1. AI 模型与 API 接口
             SettingsCard(title = "AI 模型与接口", badge = currentProfile.modelId, badgeColor = Color(0xFF4D6BFE)) {
+                savedProfiles.forEach { saved ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(saved.name, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    val (profile, key) = withContext(Dispatchers.IO) { container.modelProfiles.activate(saved.id) }
+                                    onModelChanged(profile, key)
+                                    savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
+                                    modelFeedback = "已切换方案"
+                                } catch (_: Exception) { modelFeedback = "无法读取方案密钥，请检查系统密钥服务" }
+                            }
+                        }) { Text(if (saved.id == currentProfile.id) "使用中" else "切换") }
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { container.modelProfiles.delete(saved.id) }
+                                    val (profile, key) = container.loadActiveModelConfig()
+                                    onModelChanged(profile, key)
+                                    savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
+                                } catch (_: Exception) { modelFeedback = "删除失败，原方案未切换" }
+                            }
+                        }) { Text("删除") }
+                    }
+                }
+                TextButton(onClick = {
+                    editingId = UUID.randomUUID().toString()
+                    profileName = "新模型方案"
+                    apiKey = ""
+                    credentialBaseUrl = baseUrl
+                }) { Text("新增独立方案") }
+                OutlinedTextField(value = profileName, onValueChange = { profileName = it },
+                    label = { Text("方案名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ModelPresetCatalog.presets.forEach { preset ->
                         FilterChip(
                             selected = presetId == preset.id,
                             onClick = {
+                                if (presetId != preset.id) editingId = UUID.randomUUID().toString()
+                                apiKey = ModelEndpoint.retainedKey(apiKey, credentialBaseUrl, preset.defaultBaseUrl)
+                                credentialBaseUrl = preset.defaultBaseUrl
+                                profileName = preset.displayName
                                 presetId = preset.id
                                 baseUrl = preset.defaultBaseUrl
                                 modelId = preset.defaultModelId
@@ -155,7 +199,11 @@ fun SettingsScreen(
                 }
                 OutlinedTextField(
                     value = baseUrl,
-                    onValueChange = { baseUrl = it },
+                    onValueChange = {
+                        apiKey = ModelEndpoint.retainedKey(apiKey, credentialBaseUrl, it)
+                        credentialBaseUrl = it
+                        baseUrl = it
+                    },
                     label = { Text("Base URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -169,7 +217,7 @@ fun SettingsScreen(
                 )
                 OutlinedTextField(
                     value = apiKey,
-                    onValueChange = { apiKey = it },
+                    onValueChange = { apiKey = it; credentialBaseUrl = baseUrl },
                     label = { Text("API Key（本地加密存储）") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -198,14 +246,18 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4D6BFE)),
                         onClick = {
-                            val updated = currentProfile.copy(
-                                name = ModelPresetCatalog.presets.firstOrNull { it.id == presetId }?.displayName ?: presetId,
-                                presetId = presetId,
-                                baseUrl = baseUrl.trim(),
-                                modelId = modelId.trim(),
-                            )
-                            onSaveModel(updated, apiKey.trim())
-                            modelFeedback = "已加密保存配置"
+                            scope.launch {
+                                try {
+                                    val updated = currentProfile.copy(id = editingId, name = profileName.ifBlank { "模型方案" },
+                                        presetId = presetId, baseUrl = baseUrl.trim(), modelId = modelId.trim())
+                                    container.saveActiveModelConfig(updated, apiKey.trim(), credentialBaseUrl)
+                                    onModelChanged(updated, apiKey.trim())
+                                    savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
+                                    modelFeedback = "已加密保存配置"
+                                } catch (e: Exception) {
+                                    modelFeedback = if (e is IllegalArgumentException) "服务地址无效或密钥所属地址已变化" else "加密保存失败，原生效配置未变更"
+                                }
+                            }
                         },
                     ) { Text("保存配置", maxLines = 1) }
                 }

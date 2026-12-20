@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +77,9 @@ import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
 import io.github.jiangyulin1.dsonandr.runtime.AppContainer
 import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private val BrandBlue = Color(0xFF4D6BFE)
 private val UserBubbleBg = Color(0xFFF0F4FF)
@@ -103,6 +107,7 @@ fun MainConsoleScreen(container: AppContainer) {
     var channelStatus by remember { mutableStateOf(ChannelStatus(ChannelState.SERVICE_STOPPED)) }
     var currentProfile by remember { mutableStateOf(ModelPresetCatalog.defaultProfile()) }
     var currentApiKey by remember { mutableStateOf("") }
+    var modelConfigError by remember { mutableStateOf("") }
 
     var showSettings by remember { mutableStateOf(false) }
     var showModelQuickSheet by remember { mutableStateOf(false) }
@@ -146,15 +151,22 @@ fun MainConsoleScreen(container: AppContainer) {
 
     LaunchedEffect(Unit) {
         refreshChannel()
-        val (savedProfile, savedKey) = container.loadActiveModelConfig()
-        currentProfile = savedProfile
-        currentApiKey = savedKey
+        try {
+            val (savedProfile, savedKey) = container.loadActiveModelConfig()
+            currentProfile = savedProfile
+            currentApiKey = savedKey
+        } catch (_: Exception) { modelConfigError = "无法读取加密密钥，请在设置中检查模型方案" }
     }
 
     LaunchedEffect(Unit) {
         container.shizukuStateTicks.collect {
             channelStatus = container.privilegedChannel.status()
         }
+    }
+
+    if (modelConfigError.isNotBlank()) {
+        AlertDialog(onDismissRequest = { modelConfigError = "" }, title = { Text("模型配置未更新") },
+            text = { Text(modelConfigError) }, confirmButton = { TextButton(onClick = { modelConfigError = "" }) { Text("知道了") } })
     }
 
     if (showSettings) {
@@ -164,10 +176,9 @@ fun MainConsoleScreen(container: AppContainer) {
             currentProfile = currentProfile,
             currentApiKey = currentApiKey,
             onRefreshChannel = { refreshChannel() },
-            onSaveModel = { prof, key ->
+            onModelChanged = { prof, key ->
                 currentProfile = prof
                 currentApiKey = key
-                scope.launch { container.saveActiveModelConfig(prof, key) }
             },
             onBack = { showSettings = false },
         )
@@ -826,15 +837,26 @@ fun MainConsoleScreen(container: AppContainer) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                val updated = currentProfile.copy(
-                                    name = preset.displayName,
-                                    presetId = preset.id,
-                                    baseUrl = preset.defaultBaseUrl,
-                                    modelId = preset.defaultModelId,
-                                )
-                                currentProfile = updated
-                                scope.launch { container.saveActiveModelConfig(updated, currentApiKey) }
-                                showModelQuickSheet = false
+                                scope.launch {
+                                    try {
+                                        val saved = withContext(Dispatchers.IO) {
+                                            container.modelProfiles.list().firstOrNull {
+                                                it.presetId == preset.id && it.baseUrl == preset.defaultBaseUrl
+                                            }
+                                        }
+                                        val (updated, key) = if (saved != null) {
+                                            withContext(Dispatchers.IO) { container.modelProfiles.activate(saved.id) }
+                                        } else {
+                                            val fresh = currentProfile.copy(id = UUID.randomUUID().toString(), name = preset.displayName,
+                                                presetId = preset.id, baseUrl = preset.defaultBaseUrl, modelId = preset.defaultModelId)
+                                            container.saveActiveModelConfig(fresh, "", fresh.baseUrl)
+                                            fresh to ""
+                                        }
+                                        currentProfile = updated
+                                        currentApiKey = key
+                                        showModelQuickSheet = false
+                                    } catch (_: Exception) { modelConfigError = "切换失败，请检查加密存储后重试" }
+                                }
                             },
                     ) {
                         Row(

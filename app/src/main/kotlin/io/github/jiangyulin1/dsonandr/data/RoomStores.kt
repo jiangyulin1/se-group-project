@@ -34,7 +34,7 @@ class RoomDecisionCacheStore(private val dao: ToolDecisionCacheDao) : DecisionCa
     }
 }
 
-class RoomPersistenceModule(database: AppDatabase) : PersistenceModuleContract {
+class RoomPersistenceModule(val database: AppDatabase) : PersistenceModuleContract {
     val approvalStore = RoomApprovalRecordStore(database)
     private val auditStore = RoomAuditSnapshotStore(database.auditSnapshotDao())
     private val decisionCacheStore = RoomDecisionCacheStore(database.toolDecisionCacheDao())

@@ -92,6 +92,7 @@ class OpenAiCompatLlmClient(
             doInput = true
             doOutput = true
             useCaches = false
+            instanceFollowRedirects = false
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "text/event-stream")
             if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
@@ -171,6 +172,7 @@ class OpenAiCompatLlmClient(
                     doInput = true
                     doOutput = true
                     useCaches = false
+                    instanceFollowRedirects = false
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
                 }

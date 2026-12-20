@@ -123,10 +123,13 @@ interface ModelProfileDao {
     @Upsert
     suspend fun upsert(profile: ModelProfileEntity)
 
+    @Query("SELECT * FROM model_profiles WHERE id = :profileId")
+    suspend fun getById(profileId: String): ModelProfileEntity?
+
     @Query("SELECT * FROM model_profiles ORDER BY isActive DESC, updatedAt DESC")
     suspend fun getAll(): List<ModelProfileEntity>
 
-    @Query("SELECT * FROM model_profiles WHERE isActive = 1 LIMIT 1")
+    @Query("SELECT * FROM model_profiles WHERE isActive = 1 ORDER BY updatedAt DESC, id ASC LIMIT 1")
     suspend fun getActive(): ModelProfileEntity?
 
     @Query("UPDATE model_profiles SET isActive = CASE WHEN id = :profileId THEN 1 ELSE 0 END")

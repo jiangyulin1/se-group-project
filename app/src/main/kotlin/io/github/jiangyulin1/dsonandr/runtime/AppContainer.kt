@@ -20,6 +20,7 @@ import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.data.EncryptedKeyStore
 import io.github.jiangyulin1.dsonandr.data.ModelProfileEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
+import io.github.jiangyulin1.dsonandr.data.RoomModelProfileStore
 import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ class AppContainer(
     }
 
     val persistence: RoomPersistenceModule = RoomPersistenceModule.create(appContext)
+    val modelProfiles = RoomModelProfileStore(persistence.database, keyStore)
     val skillLoader: SkillLoader = SkillLoader().also {
         AndroidSkillAssetLoader.loadBuiltinSkills(appContext, it)
     }
@@ -127,36 +129,10 @@ class AppContainer(
     }
 
     suspend fun loadActiveModelConfig(): Pair<ModelProfile, String> = withContext(Dispatchers.IO) {
-        val active = persistence.modelProfileDao.getActive()
-        val profile = if (active != null) {
-            ModelProfile(
-                id = active.id,
-                name = active.name,
-                presetId = active.presetId,
-                baseUrl = active.baseUrl,
-                modelId = active.modelId,
-                maxContextTurns = active.maxContextTurns,
-                isActive = active.isActive,
-            )
-        } else {
-            ModelPresetCatalog.defaultProfile()
-        }
-        profile to keyStore.getApiKey(profile.id)
+        modelProfiles.active(ModelPresetCatalog.defaultProfile())
     }
 
-    suspend fun saveActiveModelConfig(profile: ModelProfile, apiKey: String) = withContext(Dispatchers.IO) {
-        val entity = ModelProfileEntity(
-            id = profile.id,
-            name = profile.name,
-            presetId = profile.presetId,
-            baseUrl = profile.baseUrl,
-            modelId = profile.modelId,
-            maxContextTurns = profile.maxContextTurns,
-            isActive = true,
-            updatedAt = System.currentTimeMillis(),
-        )
-        persistence.modelProfileDao.upsert(entity)
-        persistence.modelProfileDao.setActive(profile.id)
-        keyStore.saveApiKey(profile.id, apiKey)
+    suspend fun saveActiveModelConfig(profile: ModelProfile, apiKey: String, credentialBaseUrl: String) = withContext(Dispatchers.IO) {
+        modelProfiles.saveAndActivate(profile, apiKey, credentialBaseUrl)
     }
 }
