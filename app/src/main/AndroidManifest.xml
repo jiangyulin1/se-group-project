@@ -11,6 +11,8 @@
     <application
         android:name=".DsOnAndrApp"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="ds-on-andr"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
