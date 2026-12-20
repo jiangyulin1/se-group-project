@@ -133,7 +133,7 @@ class SafetyIntegrationTest {
         assertTrue(first.ok)
         assertTrue(second.ok)
         assertEquals(2,channel.recordedFileWrites.map { it.third }.toSet().size)
-        val id = assertNotNull(first.snapshotId)
+        val id = assertNotNull(second.snapshotId)
         val result = AuditRecoveryService(snapshots,channel,locks).rollback(id)
         assertFalse(result.ok)
         assertEquals(AuditStatus.APPLIED,snapshots.getById(id)!!.status)
@@ -165,7 +165,8 @@ class SafetyIntegrationTest {
             """{"package_name":"com.demo","op":"READ_CLIPBOARD","mode":"ignore"}"""),env())
         assertTrue(result.ok)
         assertTrue(approvals.records.isEmpty())
-        channel.whenCommand("cmd appops get",ShellResult(true,0,"READ_CLIPBOARD: ignore"))
+        channel.whenCommandSequence("cmd appops get",ShellResult(true,0,"READ_CLIPBOARD: ignore"),
+            ShellResult(true,0,"READ_CLIPBOARD: ignore"),ShellResult(true,0,"READ_CLIPBOARD: ignore"))
         val id = assertNotNull(result.snapshotId)
         assertFalse(AuditRecoveryService(snapshots,channel,locks).rollback(id).ok)
         assertEquals(AuditStatus.APPLIED,snapshots.getById(id)!!.status)

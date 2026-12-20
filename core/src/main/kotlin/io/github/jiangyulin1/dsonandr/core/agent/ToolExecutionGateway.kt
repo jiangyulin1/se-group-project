@@ -69,6 +69,7 @@ class ToolExecutionGateway(
         approvalStore.initialize()
         env.emitEvent(AgentEvent.ToolStarted(env.sessionId, call.id, tool.name, target))
         var snapshotId: String? = null
+        var executionStarted = false
         val result = try {
             arbitrator.withResourceLock(tool.lockKind, target) {
                 val policy = BlacklistPolicy()
@@ -87,19 +88,18 @@ class ToolExecutionGateway(
                 }
                 val uiAssessment = screen?.let { UiSafetyGuard.assess(it, tool.name, args, policy) }
                 val sensitive = uiAssessment?.sensitive == true
-                val invocation = ToolInvocation(
-                    callId = call.id, toolName = tool.name, arguments = args, targetEntity = target,
-                    isSensitiveUiDetected = sensitive,
-                    diffPreview = uiAssessment?.preview?.takeIf { it.isNotBlank() }
-                        ?: args["diff_summary"]?.jsonPrimitive?.contentOrNull,
-                    riskOverride = if (uiAssessment?.confirmation == true || rawOrigin) RiskLevel.HIGH else null,
-                    forceConfirmation = uiAssessment?.confirmation == true || rawOrigin || tool.name == "shizuku_raw_shell",
-                )
                 // Sensitive input must reach the handoff branch before collecting any mutation state.
                 val prepared = if (screen != null) PreparedMutation(Json.encodeToString(UiNodeTree.serializer(), screen), arguments = args)
                 else if ((tool.riskLevel != RiskLevel.LOW || rawOrigin) && !sensitive) {
                     MutationAudit(channel).prepare(tool.name, args)
                 } else PreparedMutation("{}", arguments = args)
+                val invocation = ToolInvocation(
+                    callId = call.id, toolName = tool.name, arguments = args, targetEntity = target,
+                    isSensitiveUiDetected = sensitive,
+                    diffPreview = prepared.preview ?: uiAssessment?.preview?.takeIf { it.isNotBlank() },
+                    riskOverride = if (uiAssessment?.confirmation == true || rawOrigin) RiskLevel.HIGH else null,
+                    forceConfirmation = uiAssessment?.confirmation == true || rawOrigin || tool.name == "shizuku_raw_shell",
+                )
                 val decision = safetyGate.evaluate(
                     tool, invocation,
                     GateEvaluationContext(env.sessionId, env.isForeground(), sessionDomainWaivers = env.sessionWaivers.toSet()),
@@ -151,24 +151,37 @@ class ToolExecutionGateway(
                         return@withResourceLock ToolResult(false, "ERR_UI_CHANGED", "界面已变化，已停止本次输入，请重新核对目标")
                     }
                 }
+                val audit = MutationAudit(channel)
+                if (!audit.unchanged(prepared)) {
+                    safetyGate.markSnapshotOutcome(snapshotId, AuditStatus.REJECTED)
+                    return@withResourceLock ToolResult(false, "ERR_TARGET_CHANGED", "审批期间目标状态已变化，请重新核对真实变更预览")
+                }
+                executionStarted = true
                 val raw = tool.execute(prepared.arguments, channel)
+                val plan = prepared.rollbackActionJson?.let { Json.decodeFromString<RollbackPlan>(it) }
+                val verified = raw.ok && when {
+                    plan != null -> audit.matchesExpected(plan)
+                    tool.name == "file_delete" -> channel.inspectPathJson(requireNotNull(target)).let { it.ok && !it.exists }
+                    else -> true
+                }
                 safetyGate.markSnapshotOutcome(snapshotId,
-                    if (raw.ok) AuditStatus.APPLIED else AuditStatus.FAILED,
+                    if (verified) AuditStatus.APPLIED else AuditStatus.UNKNOWN,
                     buildJsonObject {
                         put("ok", raw.ok)
+                        put("verified", verified)
                         put("message", raw.message)
                         raw.errorCode?.let { put("errorCode", it) }
                     }.toString(),
                 )
-                raw
+                if (raw.ok && !verified) raw.copy(ok = false, errorCode = "ERR_OUTCOME_UNKNOWN", message = "命令已返回，但目标状态未能核实，请查看审计记录") else raw
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
-                safetyGate.markSnapshotOutcome(snapshotId, AuditStatus.FAILED)
+                safetyGate.markSnapshotOutcome(snapshotId, if (executionStarted) AuditStatus.UNKNOWN else AuditStatus.FAILED)
             }
             throw e
         } catch (e: Exception) {
-            safetyGate.markSnapshotOutcome(snapshotId, AuditStatus.FAILED)
+            safetyGate.markSnapshotOutcome(snapshotId, if (executionStarted) AuditStatus.UNKNOWN else AuditStatus.FAILED)
             ToolResult(false, "ERR_SAFETY_PREPARATION_FAILED", e.message ?: "状态采集或执行失败，已停止操作")
         }
         val (message, truncated) = contextAssembler.truncateToolOutput(result.message)

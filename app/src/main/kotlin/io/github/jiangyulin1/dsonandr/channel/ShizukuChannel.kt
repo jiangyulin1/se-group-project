@@ -16,6 +16,7 @@ import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
 import io.github.jiangyulin1.dsonandr.core.model.ShellResult
 import io.github.jiangyulin1.dsonandr.core.model.UiInputEvent
 import io.github.jiangyulin1.dsonandr.core.model.UiNodeTree
+import io.github.jiangyulin1.dsonandr.core.model.PathInspection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -94,6 +95,12 @@ class ShizukuChannel(
 
     override suspend fun resolvePathJson(path: String): ShellResult = withDaemon { it.resolvePathJson(path) }
 
+    override suspend fun inspectPathJson(path: String, includeContent: Boolean, recursive: Boolean): PathInspection = withContext(Dispatchers.IO) {
+        val service = ensureDaemonBound() ?: return@withContext PathInspection(false, path, errorCode = "ERR_SHIZUKU_NOT_READY")
+        runCatching { json.decodeFromString<PathInspection>(service.inspectPathJson(path, includeContent, recursive)) }
+            .getOrElse { PathInspection(false, path, errorCode = "ERR_PATH_INSPECTION_FAILED") }
+    }
+
     override suspend fun execCommandJson(command: String, timeoutMs: Long, maxOutputBytes: Int): ShellResult =
         withDaemon { it.execCommandJson(command, timeoutMs, maxOutputBytes) }
 
@@ -143,6 +150,9 @@ class ShizukuChannel(
         newContentUtf8: String,
         backupPath: String,
     ): ShellResult = withDaemon { it.writeFileWithBackupJson(targetPath, newContentUtf8, backupPath) }
+
+    override suspend fun writeFileWithBackupCheckedJson(targetPath: String, newContentUtf8: String, backupPath: String, expectedRevision: String): ShellResult =
+        withDaemon { it.writeFileWithBackupCheckedJson(targetPath, newContentUtf8, backupPath, expectedRevision) }
 
     override suspend fun abortActiveOperations() {
         withContext(Dispatchers.IO) {

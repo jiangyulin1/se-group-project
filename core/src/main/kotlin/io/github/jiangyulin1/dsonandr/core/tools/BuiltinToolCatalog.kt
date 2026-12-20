@@ -158,8 +158,9 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val path = args.str("path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 path")
             val content = args.str("new_content") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 new_content")
-            val backupPath = args.str("_backup_path") ?: "$path.bak"
-            val res = channel.writeFileWithBackupJson(path, content, backupPath)
+            val backupPath = args.str("_backup_path") ?: return ToolResult(false,"ERR_MISSING_PREVIEW","修改必须先经过真实差异预览")
+            val revision = args.str("_expected_revision") ?: return ToolResult(false,"ERR_MISSING_PREVIEW","缺少预览版本")
+            val res = channel.writeFileWithBackupCheckedJson(path, content, backupPath, revision)
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }

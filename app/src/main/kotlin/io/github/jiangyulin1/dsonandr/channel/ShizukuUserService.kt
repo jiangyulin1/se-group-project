@@ -26,6 +26,8 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
 
     private val json = Json { encodeDefaults = true }
     private val activeProcesses = ConcurrentHashMap.newKeySet<java.lang.Process>()
+    private val abortEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val fileMutationLock = Any()
 
     override fun probeIdentity(): String {
         val uid = Process.myUid()
@@ -54,6 +56,9 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
     } catch (_: Exception) {
         json.encodeToString(ShellResult(false, 1, errorCode = "ERR_SAFETY_BLOCKED_PATH", stderr = "无法确认目标路径安全"))
     }
+
+    override fun inspectPathJson(path: String, includeContent: Boolean, recursive: Boolean): String =
+        json.encodeToString(PathInspector.inspect(path, includeContent, recursive))
 
     override fun listDirectoryJson(path: String, maxEntries: Int, sortBySize: Boolean): String {
         val dir = File(path)
@@ -147,33 +152,44 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
     }
 
     override fun writeFileWithBackupJson(targetPath: String, newContentUtf8: String, backupPath: String): String {
-        return try {
-            val target = File(targetPath)
-            val backup = File(backupPath)
-            target.parentFile?.mkdirs()
-            if (target.exists()) {
-                target.copyTo(backup, overwrite = true)
-            }
-            val tmp = File("${targetPath}.tmp_${System.currentTimeMillis()}")
-            tmp.writeText(newContentUtf8, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(newContentUtf8, Charsets.UTF_8)
-                tmp.delete()
-            }
-            val out = buildJsonObject {
-                put("written", target.absolutePath)
-                put("backup", backup.absolutePath)
-                put("bytes", newContentUtf8.toByteArray(Charsets.UTF_8).size)
-            }
-            json.encodeToString(ShellResult(ok = true, exitCode = 0, stdout = out.toString()))
-        } catch (e: Exception) {
-            json.encodeToString(
-                ShellResult(ok = false, exitCode = 1, stderr = e.message ?: "写回失败", errorCode = "ERR_FILE_WRITE"),
-            )
+        return json.encodeToString(ShellResult(false,1,stderr="写入缺少已确认的文件版本",errorCode="ERR_MISSING_PREVIEW"))
+    }
+
+    override fun writeFileWithBackupCheckedJson(targetPath: String, newContentUtf8: String, backupPath: String, expectedRevision: String): String {
+        val epoch = abortEpoch.get()
+        return synchronized(fileMutationLock) {
+            var temporary: File? = null
+            try {
+                check(epoch == abortEpoch.get())
+                val original = PathInspector.inspect(targetPath,true,false)
+                check(original.ok && original.revision == expectedRevision && original.path == targetPath)
+                require(newContentUtf8.toByteArray().size <= 65_536)
+                val target = File(targetPath)
+                val backup = File(backupPath)
+                require(backup.canonicalPath == backupPath && backup.parentFile == target.parentFile && backupPath.startsWith(targetPath + ".bak_"))
+                check(!backup.exists())
+                target.parentFile?.mkdirs()
+                if (original.exists) {
+                    java.nio.file.Files.copy(target.toPath(),backup.toPath())
+                    check(PathInspector.inspect(backupPath,true,false).contentSha256 == original.contentSha256)
+                }
+                val tmp = File(target.parentFile, target.name + ".tmp_" + java.util.UUID.randomUUID())
+                temporary = tmp
+                tmp.writeText(newContentUtf8,Charsets.UTF_8)
+                check(epoch == abortEpoch.get())
+                check(PathInspector.inspect(targetPath,true,false).revision == expectedRevision)
+                check(tmp.renameTo(target)) { "文件系统未完成原子替换，原文件未作覆盖写入" }
+                json.encodeToString(ShellResult(true,0,buildJsonObject {
+                    put("written",targetPath); put("backup",if (original.exists) backupPath else ""); put("bytes",newContentUtf8.toByteArray().size)
+                }.toString()))
+            } catch (_: Exception) {
+                json.encodeToString(ShellResult(false,1,stderr="写入失败或预览版本已失效，请核对目标状态",errorCode="ERR_CHECKED_WRITE_FAILED"))
+            } finally { temporary?.delete() }
         }
     }
 
     override fun abortActiveOperations() {
+        abortEpoch.incrementAndGet()
         activeProcesses.forEach { proc ->
             runCatching { proc.destroyForcibly() }
         }

@@ -120,7 +120,7 @@ class PersistenceDatabaseTest {
         val afterRestart = RoomApprovalRecordStore(db) { 20L }
         afterRestart.recoverInterrupted()
         assertEquals("TIMEOUT",db.approvalRecordDao().getById("p")!!.decision)
-        assertEquals("FAILED",db.auditSnapshotDao().getById("pending")!!.status)
+        assertEquals("UNKNOWN",db.auditSnapshotDao().getById("pending")!!.status)
         afterRestart.save(request.copy(approvalId="p2"),21)
         afterRestart.resolve("p2",ApprovalDecision.ALLOW_ONCE,22)
         assertEquals("ALLOW_ONCE",db.approvalRecordDao().getById("p2")!!.decision)

@@ -244,6 +244,7 @@ enum class AuditStatus {
     REJECTED,
     ROLLED_BACK,
     FAILED,
+    UNKNOWN,
 }
 
 /** Room 审计与回滚快照领域模型 */
