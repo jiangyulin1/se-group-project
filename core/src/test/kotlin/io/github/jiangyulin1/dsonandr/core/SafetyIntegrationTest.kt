@@ -6,6 +6,9 @@ import io.github.jiangyulin1.dsonandr.core.model.*
 import io.github.jiangyulin1.dsonandr.core.safety.*
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.*
@@ -135,6 +138,37 @@ class SafetyIntegrationTest {
         assertFalse(result.ok)
         assertEquals(AuditStatus.APPLIED,snapshots.getById(id)!!.status)
         assertTrue(channel.recordedCommands.last().contains("cmp -s"))
+    }
+
+    @Test
+    fun cancellingApprovalClosesRecordAndDoesNotLeavePendingSnapshot() = runTest {
+        val channel = MockShizukuChannel()
+        val gate = gateway(channel)
+        val job = launch {
+            gate.runToolCall(LlmToolCall("c","file_delete","""{"path":"/sdcard/Download/demo"}"""),
+                env { awaitCancellation() })
+        }
+        runCurrent()
+        val request = approvals.records.values.single().request
+        job.cancelAndJoin()
+        assertEquals(ApprovalDecision.DENY,approvals.records.values.single().decision)
+        assertEquals(AuditStatus.FAILED,snapshots.getById(assertNotNull(request.snapshotId))!!.status)
+        assertTrue(channel.recordedCommands.isEmpty())
+    }
+
+    @Test
+    fun failedRollbackVerificationKeepsAppliedStatus() = runTest {
+        val channel = MockShizukuChannel().apply {
+            whenCommand("cmd appops get",ShellResult(true,0,"READ_CLIPBOARD: allow"))
+        }
+        val result = gateway(channel,fullAuto=true).runToolCall(LlmToolCall("c","app_op_set",
+            """{"package_name":"com.demo","op":"READ_CLIPBOARD","mode":"ignore"}"""),env())
+        assertTrue(result.ok)
+        assertTrue(approvals.records.isEmpty())
+        channel.whenCommand("cmd appops get",ShellResult(true,0,"READ_CLIPBOARD: ignore"))
+        val id = assertNotNull(result.snapshotId)
+        assertFalse(AuditRecoveryService(snapshots,channel,locks).rollback(id).ok)
+        assertEquals(AuditStatus.APPLIED,snapshots.getById(id)!!.status)
     }
 
     @Test

@@ -5,6 +5,7 @@ import io.github.jiangyulin1.dsonandr.core.model.GateDecision
 import java.util.concurrent.ConcurrentHashMap
 
 interface ApprovalRecordStore {
+    suspend fun initialize() {}
     suspend fun save(request: GateDecision.ConfirmRequired, createdAt: Long)
     suspend fun resolve(approvalId: String, decision: ApprovalDecision, resolvedAt: Long)
 }

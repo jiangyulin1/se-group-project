@@ -15,10 +15,15 @@ class RoomApprovalRecordStore(
     private val initialization = Mutex()
     private var initialized = false
 
+    override suspend fun initialize() = recoverInterrupted()
+
     suspend fun recoverInterrupted() {
         initialization.withLock {
             if (!initialized) {
-                database.approvalRecordDao().resolveInterrupted(clock())
+                database.withTransaction {
+                    database.approvalRecordDao().resolveInterrupted(clock())
+                    database.auditSnapshotDao().failInterrupted()
+                }
                 initialized = true
             }
         }

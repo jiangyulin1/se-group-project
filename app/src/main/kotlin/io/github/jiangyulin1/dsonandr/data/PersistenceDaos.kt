@@ -40,6 +40,9 @@ interface ChatMessageDao {
 
 @Dao
 interface AuditSnapshotDao {
+    @Query("UPDATE audit_snapshots SET status = 'FAILED' WHERE status = 'PENDING'")
+    suspend fun failInterrupted(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(snapshot: AuditSnapshotEntity)
 

@@ -36,6 +36,7 @@ class ToolExecutionGateway(
         } catch (_: Exception) {
             return ToolResult(false, "ERR_INVALID_ARGS", "目标参数格式错误")
         }
+        approvalStore.initialize()
         env.emitEvent(AgentEvent.ToolStarted(env.sessionId, call.id, tool.name, target))
         var snapshotId: String? = null
         val result = try {
