@@ -14,6 +14,8 @@ import io.github.jiangyulin1.dsonandr.core.model.SubAgentTrace
 import io.github.jiangyulin1.dsonandr.data.ChatMessageEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
 import io.github.jiangyulin1.dsonandr.data.SessionEntity
+import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
+import io.github.jiangyulin1.dsonandr.ui.humanizeToolName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +54,7 @@ data class UiSessionMeta(
 class ConsoleUiStateHolder(
     private val runtimeCoordinator: AgentRuntimeCoordinator,
     private val persistence: RoomPersistenceModule,
+    private val uiOverlay: UiAutomationOverlay? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -102,6 +105,9 @@ class ConsoleUiStateHolder(
                     is AgentEvent.ToolStarted -> {
                         val list = sessionToolLogs.getOrPut(ev.sessionId) { mutableStateListOf() }
                         list.add(UiToolLogItem(ev.callId, ev.toolName, ev.target))
+                        if (ev.toolName.startsWith("ui_")) {
+                            uiOverlay?.showOrUpdate("正在${humanizeToolName(ev.toolName)}...")
+                        }
                     }
                     is AgentEvent.ToolFinished -> {
                         val list = sessionToolLogs.getOrPut(ev.sessionId) { mutableStateListOf() }
@@ -131,6 +137,7 @@ class ConsoleUiStateHolder(
                         sessionRunning[ev.sessionId] = false
                         sessionStreamingText.remove(ev.sessionId)
                         pendingApprovals.remove(ev.sessionId)
+                        uiOverlay?.hide()
                         val msgId = "a_${System.nanoTime()}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
                         msgs.add(UiMessageItem(msgId, isUser = false, text = ev.finalText))
@@ -139,6 +146,7 @@ class ConsoleUiStateHolder(
                     is AgentEvent.ErrorOccurred -> {
                         sessionRunning[ev.sessionId] = false
                         sessionStreamingText.remove(ev.sessionId)
+                        uiOverlay?.hide()
                         val msgId = "e_${System.nanoTime()}"
                         val friendly = "抱歉，刚才处理时遇到一点问题：${ev.message}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
