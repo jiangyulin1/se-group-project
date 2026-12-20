@@ -85,7 +85,8 @@ class DecisionCacheTest {
     fun `context assembler hits cache for normalized intent and misses on context change`() = runTest {
         val cache = InMemoryDecisionCacheStore()
         val intent = "检查后台自启动权限"
-        val sig = "api=36|uid=2000|mentions=0"
+        val assembler = ContextAssembler(SkillLoader(), cache)
+        val sig = assembler.contextSignature(prerequisite,emptyList(),emptyList(),null)
         val key = DecisionCacheStore.computeKey(intent, sig)
         cache.put(
             CachedToolDecision(
@@ -97,8 +98,6 @@ class DecisionCacheTest {
                 expiresAt = System.currentTimeMillis() + 60_000L,
             ),
         )
-
-        val assembler = ContextAssembler(SkillLoader(), cache)
 
         val first = assembler.assemble(
             prerequisite = prerequisite,

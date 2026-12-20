@@ -103,6 +103,7 @@ fun MainConsoleScreen(container: AppContainer) {
 
     val summaries by container.runtimeCoordinator.sessionSummaries.collectAsState()
     val consoleState = container.consoleState
+    val persistenceError by container.runtimeCoordinator.persistenceError.collectAsState()
     val activeSessionId = consoleState.activeSessionId
 
     var channelStatus by remember { mutableStateOf(ChannelStatus(ChannelState.SERVICE_STOPPED)) }
@@ -165,9 +166,14 @@ fun MainConsoleScreen(container: AppContainer) {
         }
     }
 
-    if (modelConfigError.isNotBlank()) {
-        AlertDialog(onDismissRequest = { modelConfigError = "" }, title = { Text("模型配置未更新") },
-            text = { Text(modelConfigError) }, confirmButton = { TextButton(onClick = { modelConfigError = "" }) { Text("知道了") } })
+    val visibleError = modelConfigError.ifBlank { persistenceError ?: consoleState.persistenceFeedback }
+    if (visibleError.isNotBlank()) {
+        val acknowledge = {
+            modelConfigError = ""; consoleState.persistenceFeedback = ""
+            container.runtimeCoordinator.acknowledgePersistenceError()
+        }
+        AlertDialog(onDismissRequest = acknowledge, title = { Text("操作未完成") },
+            text = { Text(visibleError) }, confirmButton = { TextButton(onClick = acknowledge) { Text("知道了") } })
     }
 
     if (showSettings) {

@@ -89,7 +89,8 @@ class AppContainer(
         gateway = toolGateway,
     )
     private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val auditRecovery = AuditRecoveryService(persistence.auditSnapshotStore(), privilegedChannel, arbitrator)
+    val auditRecovery = AuditRecoveryService(persistence.auditSnapshotStore(), privilegedChannel, arbitrator,
+        onMutationStart={contextAssembler.beginMutation()},onMutationEnd={contextAssembler.endMutation()})
 
     init {
         containerScope.launch { persistence.approvalStore.recoverInterrupted() }
@@ -98,6 +99,7 @@ class AppContainer(
     val runtimeCoordinator = AgentRuntimeCoordinator(
         coordinatorAgent = coordinatorAgent,
         channel = privilegedChannel,
+        sessionPersistence = persistence.sessions,
     )
     val uiOverlay = UiAutomationOverlay(
         context = appContext,

@@ -11,18 +11,14 @@ import io.github.jiangyulin1.dsonandr.core.model.GateDecision
 import io.github.jiangyulin1.dsonandr.core.model.MentionEntity
 import io.github.jiangyulin1.dsonandr.core.model.SessionState
 import io.github.jiangyulin1.dsonandr.core.model.SubAgentTrace
-import io.github.jiangyulin1.dsonandr.data.ChatMessageEntity
+import io.github.jiangyulin1.dsonandr.core.model.ChatRole
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
-import io.github.jiangyulin1.dsonandr.data.SessionEntity
 import io.github.jiangyulin1.dsonandr.ui.OverlayRunState
 import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
 import io.github.jiangyulin1.dsonandr.ui.humanizeToolName
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class UiMessageItem(
     val id: String,
@@ -70,6 +66,7 @@ class ConsoleUiStateHolder(
     val sessionStreamingText = mutableStateMapOf<String, String>()
     val sessionRunning = mutableStateMapOf<String, Boolean>()
     val pendingApprovals = mutableStateMapOf<String, GateDecision.ConfirmRequired>()
+    var persistenceFeedback by mutableStateOf("")
     private val uiStepCounts = mutableMapOf<String, Int>()
     private var appForeground = false
 
@@ -93,13 +90,17 @@ class ConsoleUiStateHolder(
 
     private fun restorePersistedHistory() {
         scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching { persistence.sessionDao.observeAll().first() }.getOrDefault(emptyList())
-            }
-            persistedSessions.clear()
-            saved.forEach { entity ->
-                persistedSessions.add(UiSessionMeta(entity.id, entity.title, entity.updatedAt))
-                sessionTitles[entity.id] = entity.title
+            try {
+                runtimeCoordinator.awaitRestored()
+                persistence.sessionDao.observeAll().collect { saved ->
+                    persistedSessions.clear()
+                    saved.forEach { entity ->
+                        persistedSessions.add(UiSessionMeta(entity.id, entity.title, entity.updatedAt))
+                        sessionTitles[entity.id] = entity.title
+                    }
+                }
+            } catch (_: Exception) {
+                persistenceFeedback = "无法读取完整历史记录，请检查本地数据库"
             }
         }
     }
@@ -109,7 +110,7 @@ class ConsoleUiStateHolder(
             runtimeCoordinator.events.collect { ev ->
                 when (ev) {
                     is AgentEvent.StateChanged -> {
-                        sessionRunning[ev.sessionId] = ev.state == SessionState.RUNNING
+                        sessionRunning[ev.sessionId] = ev.state in setOf(SessionState.PLANNING,SessionState.RUNNING,SessionState.WAITING_LOCK,SessionState.WAITING_APPROVAL)
                     }
                     is AgentEvent.SubAgentUpdated -> {
                         val list = sessionTraces.getOrPut(ev.sessionId) { mutableStateListOf() }
@@ -191,7 +192,7 @@ class ConsoleUiStateHolder(
                         val msgId = "a_${System.nanoTime()}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
                         msgs.add(UiMessageItem(msgId, isUser = false, text = ev.finalText))
-                        persistMessage(ev.sessionId, msgId, isUser = false, text = ev.finalText)
+                        updateSessionList(ev.sessionId)
                     }
                     is AgentEvent.ErrorOccurred -> {
                         sessionRunning[ev.sessionId] = false
@@ -211,7 +212,7 @@ class ConsoleUiStateHolder(
                         val friendly = "抱歉，刚才处理时遇到一点问题：${ev.message}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
                         msgs.add(UiMessageItem(msgId, isUser = false, text = friendly))
-                        persistMessage(ev.sessionId, msgId, isUser = false, text = friendly)
+                        updateSessionList(ev.sessionId)
                     }
                     else -> Unit
                 }
@@ -224,15 +225,21 @@ class ConsoleUiStateHolder(
         runtimeCoordinator.foregroundSessionId = if (appForeground) sessionId else null
         if (sessionMessages[sessionId].isNullOrEmpty()) {
             scope.launch {
-                val rows = withContext(Dispatchers.IO) {
-                    runCatching { persistence.chatMessageDao.getForSession(sessionId) }.getOrDefault(emptyList())
-                }
-                if (rows.isNotEmpty()) {
-                    val list = sessionMessages.getOrPut(sessionId) { mutableStateListOf() }
-                    list.clear()
-                    rows.forEach { row ->
-                        list.add(UiMessageItem(row.id, isUser = row.role == "USER", text = row.content))
+                try {
+                    val rows = runtimeCoordinator.history(sessionId)
+                    if (rows.isNotEmpty()) {
+                        val list = sessionMessages.getOrPut(sessionId) { mutableStateListOf() }
+                        list.clear()
+                        rows.filter { it.content.isNotBlank() }.forEach { row ->
+                            list.add(UiMessageItem(row.id, isUser = row.role == ChatRole.USER, text = row.content,
+                                mentions = row.mentions, skillBadge = row.loadedSkills.firstOrNull()))
+                        }
+                        sessionTraces[sessionId] = mutableStateListOf<SubAgentTrace>().apply {
+                            addAll(rows.flatMap { it.subAgentTraces }.associateBy { it.taskId }.values)
+                        }
                     }
+                } catch (_: Exception) {
+                    persistenceFeedback = "历史记录恢复失败，无法安全继续该对话"
                 }
             }
         }
@@ -247,19 +254,20 @@ class ConsoleUiStateHolder(
 
     fun deleteSession(sessionId: String) {
         runtimeCoordinator.cancelSession(sessionId)
-        sessionMessages.remove(sessionId)
-        sessionTraces.remove(sessionId)
-        sessionToolLogs.remove(sessionId)
-        sessionStreamingText.remove(sessionId)
-        pendingApprovals.remove(sessionId)
-        sessionTitles.remove(sessionId)
-        persistedSessions.removeAll { it.sessionId == sessionId }
-        scope.launch(Dispatchers.IO) {
-            runCatching { persistence.sessionDao.deleteById(sessionId) }
-        }
-        if (activeSessionId == sessionId) {
-            val next = persistedSessions.firstOrNull()?.sessionId ?: createAndSelectSession("新对话")
-            selectSession(next)
+        scope.launch {
+            try {
+                runtimeCoordinator.deleteSession(sessionId)
+                sessionMessages.remove(sessionId)
+                sessionTraces.remove(sessionId)
+                sessionToolLogs.remove(sessionId)
+                sessionStreamingText.remove(sessionId)
+                sessionTitles.remove(sessionId)
+                persistedSessions.removeAll { it.sessionId == sessionId }
+                if (activeSessionId == sessionId) {
+                    val next = persistedSessions.firstOrNull()?.sessionId ?: createAndSelectSession("新对话")
+                    selectSession(next)
+                }
+            } catch (_: Exception) { persistenceFeedback = "删除未成功，已保留原会话记录" }
         }
     }
 
@@ -278,39 +286,12 @@ class ConsoleUiStateHolder(
             sessionTitles[sessionId] = autoTitle
         }
         sessionRunning[sessionId] = true
-        persistMessage(sessionId, msgId, isUser = true, text = text)
+        updateSessionList(sessionId)
     }
 
-    private fun persistMessage(sessionId: String, msgId: String, isUser: Boolean, text: String) {
-        val now = System.currentTimeMillis()
-        val title = sessionTitles[sessionId] ?: "新对话"
-        val existingIdx = persistedSessions.indexOfFirst { it.sessionId == sessionId }
-        val meta = UiSessionMeta(sessionId, title, now)
-        if (existingIdx >= 0) {
-            persistedSessions.removeAt(existingIdx)
-        }
+    private fun updateSessionList(sessionId: String) {
+        val meta = UiSessionMeta(sessionId, sessionTitles[sessionId] ?: "新对话", System.currentTimeMillis())
+        persistedSessions.removeAll { it.sessionId == sessionId }
         persistedSessions.add(0, meta)
-
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                persistence.sessionDao.upsert(
-                    SessionEntity(
-                        id = sessionId,
-                        title = title,
-                        state = if (sessionRunning[sessionId] == true) "RUNNING" else "COMPLETED",
-                        updatedAt = now,
-                    ),
-                )
-                persistence.chatMessageDao.insert(
-                    ChatMessageEntity(
-                        id = msgId,
-                        sessionId = sessionId,
-                        role = if (isUser) "USER" else "ASSISTANT",
-                        content = text,
-                        createdAt = now,
-                    ),
-                )
-            }
-        }
     }
 }

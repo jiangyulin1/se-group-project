@@ -22,6 +22,7 @@ class RoomAuditSnapshotStore(private val dao: AuditSnapshotDao) : AuditSnapshotS
 }
 
 class RoomDecisionCacheStore(private val dao: ToolDecisionCacheDao) : DecisionCacheStore {
+    override suspend fun clear() { dao.clear() }
     override suspend fun lookup(cacheKey: String, nowMs: Long): CachedToolDecision? =
         dao.lookupAndIncrement(cacheKey, nowMs)?.toDecision()
 
@@ -36,6 +37,7 @@ class RoomDecisionCacheStore(private val dao: ToolDecisionCacheDao) : DecisionCa
 
 class RoomPersistenceModule(val database: AppDatabase) : PersistenceModuleContract {
     val approvalStore = RoomApprovalRecordStore(database)
+    val sessions = RoomSessionStore(database)
     private val auditStore = RoomAuditSnapshotStore(database.auditSnapshotDao())
     private val decisionCacheStore = RoomDecisionCacheStore(database.toolDecisionCacheDao())
     val sessionDao: SessionDao = database.sessionDao()

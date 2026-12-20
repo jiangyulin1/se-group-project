@@ -232,6 +232,8 @@ class AuditRecoveryService(
     private val store: AuditSnapshotStore,
     private val channel: PrivilegedChannel,
     private val arbitrator: DeviceResourceArbitrator,
+    private val onMutationStart: suspend () -> Unit = {},
+    private val onMutationEnd: suspend () -> Unit = {},
 ) {
     suspend fun rollback(snapshotId: String): ToolResult {
         val initial = store.getById(snapshotId)
@@ -255,7 +257,12 @@ class AuditRecoveryService(
                 if (!alreadyRestored && !mutation.matchesExpected(plan)) {
                     return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_CONFLICT", "当前状态已不同于该次变更结果，已停止恢复以保护后续修改")
                 }
-                if (!alreadyRestored && !mutation.restore(plan)) {
+                val restored = if (alreadyRestored) true else {
+                    onMutationStart()
+                    try { mutation.restore(plan) }
+                    finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { onMutationEnd() } }
+                }
+                if (!restored) {
                     return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_FAILED", "恢复或校验失败，未标记为已回滚")
                 }
                 val previousOutcome = record.afterStateJson?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }

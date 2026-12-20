@@ -22,6 +22,9 @@ interface SessionDao {
     @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SessionEntity>>
 
+    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<SessionEntity>
+
     @Query("DELETE FROM sessions WHERE id = :sessionId")
     suspend fun deleteById(sessionId: String)
 }
@@ -76,6 +79,9 @@ interface SkillDao {
 
 @Dao
 interface ToolDecisionCacheDao {
+    @Query("DELETE FROM tool_decision_cache")
+    suspend fun clear()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: ToolDecisionCacheEntity)
 

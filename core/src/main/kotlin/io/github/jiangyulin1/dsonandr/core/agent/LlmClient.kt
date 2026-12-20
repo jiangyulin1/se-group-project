@@ -104,7 +104,7 @@ class OpenAiCompatLlmClient(
             if (statusCode !in 200..299) {
                 val errStream = conn.errorStream ?: conn.inputStream
                 val errBody = errStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-                throw IllegalStateException("LLM HTTP $statusCode: ${errBody.take(300)}")
+                throw IllegalStateException("LLM HTTP $statusCode，请检查模型服务和配置")
             }
 
             val contentBuilder = StringBuilder()
@@ -199,7 +199,7 @@ class OpenAiCompatLlmClient(
                         httpStatus = statusCode,
                         latencyMs = latency,
                         supportsToolCalling = false,
-                        message = "HTTP $statusCode: ${respBody.take(200)}",
+                        message = "HTTP $statusCode，请检查模型服务和配置",
                     )
                 }
             } catch (e: Exception) {

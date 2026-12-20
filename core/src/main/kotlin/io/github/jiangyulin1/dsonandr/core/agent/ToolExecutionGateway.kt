@@ -156,8 +156,14 @@ class ToolExecutionGateway(
                     safetyGate.markSnapshotOutcome(snapshotId, AuditStatus.REJECTED)
                     return@withResourceLock ToolResult(false, "ERR_TARGET_CHANGED", "审批期间目标状态已变化，请重新核对真实变更预览")
                 }
+                val mutating = tool.riskLevel != RiskLevel.LOW || tool.name in setOf("ui_launch_app","ui_tap","ui_input","ui_gesture_key") || rawOrigin
+                if (!mutating) contextAssembler.cachedObservation(tool.name,args,env)?.let { return@withResourceLock it }
+                val cacheGeneration = contextAssembler.cacheGeneration()
+                if (mutating) contextAssembler.beginMutation()
                 executionStarted = true
-                val raw = tool.execute(prepared.arguments, channel)
+                val raw = try { tool.execute(prepared.arguments, channel) }
+                finally { if (mutating) withContext(NonCancellable) { contextAssembler.endMutation() } }
+                if (!mutating) contextAssembler.rememberObservation(tool.name,args,env,raw,cacheGeneration)
                 val plan = prepared.rollbackActionJson?.let { Json.decodeFromString<RollbackPlan>(it) }
                 val verified = raw.ok && when {
                     plan != null -> audit.matchesExpected(plan)
