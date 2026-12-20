@@ -19,10 +19,14 @@ import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.data.EncryptedKeyStore
 import io.github.jiangyulin1.dsonandr.data.ModelProfileEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
+import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,6 +44,17 @@ class AppContainer(
     }
     val privilegedChannel: PrivilegedChannel = shizukuChannel
     val keyStore: EncryptedKeyStore = EncryptedKeyStore(appContext)
+    private val appPrefs = appContext.getSharedPreferences("ds_on_andr_prefs", Context.MODE_PRIVATE)
+
+    @Volatile
+    var fullAutoAuthorize: Boolean = appPrefs.getBoolean("full_auto_authorize", false)
+        private set
+
+    fun setFullAutoAuthorize(enabled: Boolean) {
+        fullAutoAuthorize = enabled
+        appPrefs.edit().putBoolean("full_auto_authorize", enabled).apply()
+    }
+
     val persistence: RoomPersistenceModule = RoomPersistenceModule.create(appContext)
     val skillLoader: SkillLoader = SkillLoader().also {
         AndroidSkillAssetLoader.loadBuiltinSkills(appContext, it)
@@ -47,7 +62,10 @@ class AppContainer(
     val llmClient: OpenAiCompatLlmClient = OpenAiCompatLlmClient()
     val toolRegistry = BuiltinToolCatalog.createDefaultRegistry()
     val arbitrator = DeviceResourceArbitrator()
-    val safetyGate = DefaultSafetyGate(snapshotStore = persistence.auditSnapshotStore())
+    val safetyGate = DefaultSafetyGate(
+        snapshotStore = persistence.auditSnapshotStore(),
+        fullAutoAuthorizeProvider = { fullAutoAuthorize },
+    )
     val contextAssembler = ContextAssembler(
         skillLoader = skillLoader,
         decisionCache = persistence.decisionCacheStore(),
@@ -66,11 +84,27 @@ class AppContainer(
         skillLoader = skillLoader,
         gateway = toolGateway,
     )
+    private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val runtimeCoordinator = AgentRuntimeCoordinator(
         coordinatorAgent = coordinatorAgent,
         channel = privilegedChannel,
     )
-    val consoleState = ConsoleUiStateHolder(runtimeCoordinator)
+    val uiOverlay = UiAutomationOverlay(
+        context = appContext,
+        onPauseToggle = { paused ->
+            if (paused) arbitrator.pauseUi() else arbitrator.resumeUi()
+        },
+        onEmergencyStop = {
+            arbitrator.resumeUi()
+            containerScope.launch { runtimeCoordinator.emergencyStopAllUiTasks() }
+        },
+    )
+    val consoleState = ConsoleUiStateHolder(
+        runtimeCoordinator = runtimeCoordinator,
+        persistence = persistence,
+        uiOverlay = uiOverlay,
+    )
 
     suspend fun currentDevicePrerequisite(): DevicePrerequisite {
         val status = privilegedChannel.status()

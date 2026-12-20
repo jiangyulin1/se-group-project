@@ -91,6 +91,7 @@ data class GateEvaluationContext(
     val autoAllowReadOnly: Boolean = true,
     val sessionDomainWaivers: Set<String> = emptySet(),
     val blacklistPolicy: BlacklistPolicy = BlacklistPolicy(),
+    val fullAutoAuthorize: Boolean = false,
 )
 
 /** 安全门控接口，明确四分支规则决策契约 */
@@ -111,6 +112,7 @@ interface SafetyGate {
 class DefaultSafetyGate(
     private val snapshotStore: AuditSnapshotStore = InMemoryAuditSnapshotStore(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val fullAutoAuthorizeProvider: () -> Boolean = { false },
 ) : SafetyGate {
 
     override suspend fun evaluate(
@@ -163,6 +165,10 @@ class DefaultSafetyGate(
                 createdAt = clock(),
             ),
         )
+
+        if (context.fullAutoAuthorize || fullAutoAuthorizeProvider()) {
+            return GateDecision.AllowWithSnapshot(snapshotId)
+        }
 
         val domainKey = "${tool.name}:${target.orEmpty()}"
         if (tool.riskLevel == RiskLevel.MEDIUM &&
