@@ -20,7 +20,7 @@ class CredentialAndProfileTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val secure = context.getSharedPreferences("test-encrypted-provider", Context.MODE_PRIVATE)
     private val legacy = context.getSharedPreferences("test-legacy", Context.MODE_PRIVATE)
-    private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+    private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).addCallback(AppDatabase.callbacks).allowMainThreadQueries().build()
     private val keys = EncryptedKeyStore({ secure }, legacy)
     private fun profile(id: String, url: String = "https://one.example") = ModelProfile(id,id,"custom",url,"test")
 

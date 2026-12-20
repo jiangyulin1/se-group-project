@@ -1,6 +1,8 @@
 package io.github.jiangyulin1.dsonandr.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +84,7 @@ fun SettingsScreen(
     var presetId by remember(currentProfile) { mutableStateOf(currentProfile.presetId) }
     var baseUrl by remember(currentProfile) { mutableStateOf(currentProfile.baseUrl) }
     var modelId by remember(currentProfile) { mutableStateOf(currentProfile.modelId) }
-    var apiKey by remember(currentApiKey) { mutableStateOf(currentApiKey) }
+    var apiKey by remember(currentProfile.id,currentProfile.baseUrl,currentApiKey) { mutableStateOf(currentApiKey) }
     var credentialBaseUrl by remember(currentProfile) { mutableStateOf(currentProfile.baseUrl) }
     var editingId by remember(currentProfile) { mutableStateOf(currentProfile.id) }
     var profileName by remember(currentProfile) { mutableStateOf(currentProfile.name) }
@@ -88,24 +95,69 @@ fun SettingsScreen(
     var shizukuFeedback by remember { mutableStateOf("") }
     var busyShizuku by remember { mutableStateOf(false) }
 
-    var fullAutoAuthorize by remember { mutableStateOf(container.fullAutoAuthorize) }
+    val safety by container.safetySettings.state.collectAsState()
+    val storedSkills by container.skills.state.collectAsState()
+    val fullAutoAuthorize = safety.fullAutoAuthorize
+    var protectedDraft by remember(safety.extraProtectedPackages) { mutableStateOf(safety.extraProtectedPackages.sorted().joinToString("\n")) }
+    var policyFeedback by remember { mutableStateOf("") }
+    var skillFeedback by remember { mutableStateOf("") }
+    var expandedSkill by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val skillPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val markdown = withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use { stream ->
+                        val output=java.io.ByteArrayOutputStream()
+                        val buffer=ByteArray(8192)
+                        while (true) {
+                            val count=stream.read(buffer)
+                            if (count < 0) break
+                            require(output.size()+count <= 131_072)
+                            output.write(buffer,0,count)
+                        }
+                        val bytes=output.toByteArray()
+                        require(bytes.size <= 131_072)
+                        bytes.toString(Charsets.UTF_8)
+                    }
+                }
+                container.skills.importMarkdown(markdown)
+                skillFeedback="技能已导入"
+            } catch (_: Exception) { skillFeedback="导入失败，请核对文件大小、id、命令和工具列表；内置技能不能被覆盖" }
+        }
+    }
     var showFullAuthRiskDialog by remember { mutableStateOf(false) }
 
     var recentAudits by remember { mutableStateOf<List<AuditSnapshotEntity>>(emptyList()) }
     var auditFeedback by remember { mutableStateOf("") }
+    var auditFilter by remember { mutableStateOf<String?>(null) }
+    var showAuditFilter by remember { mutableStateOf(false) }
+    var hasMoreAudits by remember { mutableStateOf(false) }
+    var loadingAudits by remember { mutableStateOf(false) }
+    var busyRollback by remember { mutableStateOf<String?>(null) }
+    var expandedAudit by remember { mutableStateOf<String?>(null) }
 
-    fun reloadAudits() {
+    fun reloadAudits(reset: Boolean = true) {
+        if (loadingAudits) return
+        loadingAudits=true
+        val cursor=if (reset) null else recentAudits.lastOrNull()
         scope.launch {
-            recentAudits = withContext(Dispatchers.IO) {
-                runCatching { container.persistence.auditSnapshotDao.getRecent() }.getOrDefault(emptyList())
-            }
+            try {
+                val page = withContext(Dispatchers.IO) { container.persistence.auditSnapshotDao.getPage(auditFilter,
+                    cursor?.createdAt ?: Long.MAX_VALUE,cursor?.id ?: "\uffff",30) }
+                recentAudits=if (reset) page else (recentAudits+page).distinctBy { it.id }
+                hasMoreAudits=page.size == 30
+            } catch (_: Exception) { auditFeedback="读取审计记录失败，原列表已保留" }
+            finally { loadingAudits=false }
         }
     }
 
     LaunchedEffect(Unit) {
         onRefreshChannel()
         reloadAudits()
-        savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() }
+        try { savedProfiles = withContext(Dispatchers.IO) { container.modelProfiles.list() } }
+        catch (_: Exception) { modelFeedback="读取模型方案失败，请检查本地数据库" }
+        try { container.initializeConfiguration() } catch (_: Exception) { policyFeedback="安全配置恢复失败，设备操作将停止执行" }
     }
 
     BackHandler(onBack = onBack)
@@ -329,7 +381,7 @@ fun SettingsScreen(
                 borderColor = if (fullAutoAuthorize) Color(0xFFFECDD3) else Color(0xFFECEFF4),
             ) {
                 Text(
-                    text = "风险告知：开启后，AI 执行文件清理、应用权限调整、配置文件修改及命令行操作时将不再逐次弹窗询问，直接自动执行。系统核心黑名单、受保护分区（/system、/data/data）与支付/密码界面仍保持强制拦截，修改操作照常留存快照备份。",
+                    text = "开启后，常规文件清理、权限调整和配置修改可自动执行。命令输入和危险界面按钮仍需逐次确认；受保护目标与支付、密码界面保持拦截。可恢复的修改会保留原始状态。",
                     fontSize = 12.sp,
                     color = Color(0xFF6B7280),
                     lineHeight = 18.sp,
@@ -338,8 +390,10 @@ fun SettingsScreen(
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            container.setFullAutoAuthorize(false)
-                            fullAutoAuthorize = false
+                            scope.launch {
+                                try { container.setFullAutoAuthorize(false) }
+                                catch (_: Exception) { policyFeedback="保存安全策略失败，原策略保持生效" }
+                            }
                         },
                     ) { Text("关闭完全授权", maxLines = 1) }
                 } else {
@@ -353,14 +407,64 @@ fun SettingsScreen(
                         onClick = { showFullAuthRiskDialog = true },
                     ) { Text("一键完全授权", maxLines = 1) }
                 }
+                Row(verticalAlignment=Alignment.CenterVertically, modifier=Modifier.fillMaxWidth()) {
+                    Text("只读探针自动放行",modifier=Modifier.weight(1f),fontSize=12.sp)
+                    Switch(checked=safety.autoAllowReadOnly,onCheckedChange={ enabled -> scope.launch {
+                        try { container.safetySettings.update { it.copy(autoAllowReadOnly=enabled) } }
+                        catch (_: Exception) { policyFeedback="保存策略失败" }
+                    } })
+                }
+                Row(verticalAlignment=Alignment.CenterVertically, modifier=Modifier.fillMaxWidth()) {
+                    Text("允许为中风险操作授予本会话许可",modifier=Modifier.weight(1f),fontSize=12.sp)
+                    Switch(checked=safety.allowSessionWaivers,onCheckedChange={ enabled -> scope.launch {
+                        try { container.safetySettings.update { it.copy(allowSessionWaivers=enabled) } }
+                        catch (_: Exception) { policyFeedback="保存策略失败" }
+                    } })
+                }
+                OutlinedTextField(value=protectedDraft,onValueChange={protectedDraft=it},
+                    label={Text("额外保护的应用包名（每行一个）")},modifier=Modifier.fillMaxWidth())
+                Text("系统固定保护规则始终生效。",fontSize=11.sp,color=Color(0xFF6B7280))
+                TextButton(onClick={scope.launch {
+                    try {
+                        val packages=protectedDraft.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                        container.safetySettings.update { it.copy(extraProtectedPackages=packages) }
+                        policyFeedback="安全策略已保存"
+                    } catch (_: Exception) { policyFeedback="保存失败，请检查应用包名格式" }
+                }}) { Text("保存受保护应用") }
+                if (policyFeedback.isNotBlank()) Text(policyFeedback,fontSize=12.sp)
+            }
+
+            SettingsCard(title="领域技能",badge="${storedSkills.count { it.enabled }} 项已启用",badgeColor=Color(0xFF6B7280)) {
+                storedSkills.forEach { skill ->
+                    Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()) {
+                        Column(modifier=Modifier.weight(1f)) { Text(skill.title,fontSize=13.sp); Text(skill.slashCmd,fontSize=11.sp) }
+                        Switch(checked=skill.enabled,onCheckedChange={enabled ->scope.launch {
+                            try { container.skills.setEnabled(skill.id,enabled) }
+                            catch (_: Exception) { skillFeedback="技能开关保存失败" }
+                        }})
+                    }
+                    TextButton(onClick={expandedSkill=if (expandedSkill==skill.id) null else skill.id}) { Text("阅读技能规范") }
+                    if (expandedSkill==skill.id) Text(skill.markdownBody,fontSize=12.sp)
+                }
+                TextButton(onClick={skillPicker.launch("*/*")}) { Text("从文件导入 SKILL.md") }
+                if (skillFeedback.isNotBlank()) Text(skillFeedback,fontSize=12.sp)
             }
 
             // 4. 操作记录与一键撤销（Room audit_snapshots）
             SettingsCard(title = "操作记录与一键撤销", badge = "${recentAudits.size} 条", badgeColor = Color(0xFF6B7280)) {
+                TextButton(enabled=!loadingAudits,onClick={showAuditFilter=true}) {
+                    Text("筛选："+(auditFilter?.let { container.consoleState.sessionTitles[it] ?: "已删除的会话" } ?: "全部会话"))
+                }
+                DropdownMenu(expanded=showAuditFilter,onDismissRequest={showAuditFilter=false}) {
+                    DropdownMenuItem(text={Text("全部会话")},onClick={auditFilter=null;showAuditFilter=false;reloadAudits()})
+                    val ids=(container.consoleState.persistedSessions.map { it.sessionId }+recentAudits.map { it.sessionId }).distinct()
+                    ids.forEach { id -> DropdownMenuItem(text={Text(container.consoleState.sessionTitles[id] ?: "已删除会话 ${id.take(8)}")},
+                        onClick={auditFilter=id;showAuditFilter=false;reloadAudits()}) }
+                }
                 if (recentAudits.isEmpty()) {
                     Text("暂无手机变更记录。", fontSize = 12.sp, color = Color(0xFF9CA3AF))
                 } else {
-                    recentAudits.take(6).forEach { item ->
+                    recentAudits.forEach { item ->
                         Surface(
                             color = Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(12.dp),
@@ -384,18 +488,27 @@ fun SettingsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "状态：${item.status}",
+                                        text = "状态：${humanizeAuditStatus(item.status)} · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.createdAt)),
                                         fontSize = 11.sp,
                                         color = Color(0xFF6B7280),
                                     )
+                                    TextButton(onClick={expandedAudit=if (expandedAudit==item.id) null else item.id}) { Text("查看变更详情") }
+                                    if (expandedAudit==item.id) {
+                                        Text("操作前：${item.beforeStateJson}\n执行/恢复结果：${item.afterStateJson ?: "尚无确定结果"}",fontSize=11.sp)
+                                    }
                                 }
-                                if (item.status == AuditStatus.APPLIED.name && item.rollbackActionJson != null) {
+                                if (item.status in setOf(AuditStatus.APPLIED.name,AuditStatus.UNKNOWN.name) && item.rollbackActionJson != null) {
                                     TextButton(
+                                        enabled=busyRollback==null,
                                         onClick = {
+                                            busyRollback=item.id
                                             scope.launch {
-                                                val result = container.auditRecovery.rollback(item.id)
-                                                auditFeedback = result.message
-                                                reloadAudits()
+                                                try {
+                                                    val result = container.auditRecovery.rollback(item.id)
+                                                    auditFeedback = result.message
+                                                    reloadAudits()
+                                                } catch (_: Exception) { auditFeedback="恢复结果未能确认，请刷新记录后核对当前状态" }
+                                                finally { busyRollback=null }
                                             }
                                         },
                                     ) { Text("撤销", fontSize = 12.sp, color = Color(0xFF4D6BFE)) }
@@ -404,6 +517,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (hasMoreAudits) TextButton(enabled=!loadingAudits,onClick={reloadAudits(false)}) { Text("加载更早记录") }
+                TextButton(enabled=!loadingAudits,onClick={reloadAudits()}) { Text("刷新记录") }
+                if (loadingAudits) Text("正在读取记录…",fontSize=12.sp)
                 if (auditFeedback.isNotBlank()) {
                     Text(auditFeedback, fontSize = 12.sp, color = Color(0xFF4D6BFE))
                 }
@@ -417,7 +533,7 @@ fun SettingsScreen(
             title = { Text("风险告知：开启一键完全授权", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    text = "开启后，AI 执行文件清理、应用权限调整、配置文件修改及命令行操作时将不再逐次弹窗询问，直接自动执行。\n\n系统核心黑名单、受保护系统分区及支付/密码界面拦截仍保持强制保护，且文件修改仍会自动生成 .bak 备份。",
+                    text = "开启后，常规文件清理、权限调整和配置修改可自动执行。\n\n命令输入和危险界面按钮仍需确认；受保护目标、支付及密码界面保持拦截。可恢复的修改保留独立备份或原始值。",
                     fontSize = 13.sp,
                     color = Color(0xFF4B5563),
                     lineHeight = 20.sp,
@@ -433,9 +549,10 @@ fun SettingsScreen(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D)),
                     onClick = {
-                        container.setFullAutoAuthorize(true)
-                        fullAutoAuthorize = true
-                        showFullAuthRiskDialog = false
+                        scope.launch {
+                            try { container.setFullAutoAuthorize(true); showFullAuthRiskDialog=false }
+                            catch (_: Exception) { policyFeedback="保存安全策略失败，未开启自动授权" }
+                        }
                     },
                 ) { Text("确认完全授权", maxLines = 1) }
             },
@@ -472,6 +589,15 @@ private fun SettingsCard(
             content()
         }
     }
+}
+
+private fun humanizeAuditStatus(status: String): String = when(status) {
+    "PENDING" -> "等待执行"
+    "APPLIED" -> "已执行"
+    "REJECTED" -> "已拒绝"
+    "ROLLED_BACK" -> "已恢复并核验"
+    "FAILED" -> "执行前已停止"
+    else -> "结果待核实"
 }
 
 fun humanizeToolName(toolName: String): String = when (toolName) {

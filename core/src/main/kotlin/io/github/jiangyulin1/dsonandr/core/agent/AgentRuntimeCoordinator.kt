@@ -16,6 +16,7 @@ class AgentRuntimeCoordinator(
     private val channel: PrivilegedChannel,
     private val parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val sessionPersistence: SessionPersistence = NoSessionPersistence,
+    private val beforeTurn: suspend () -> Unit = {},
 ) {
     private class SessionSlot(val id: String, var title: String) {
         var state = SessionState.IDLE
@@ -117,6 +118,7 @@ class AgentRuntimeCoordinator(
             try {
                 previous?.cancelAndJoin()
                 awaitRestored()
+                beforeTurn()
                 check(sessionId !in deleted) { "该会话已经删除，请新建对话" }
                 val active = sessions.computeIfAbsent(sessionId) { SessionSlot(sessionId,userPrompt.take(24).ifBlank { "运维会话" }) }
                 slot = active

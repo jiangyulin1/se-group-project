@@ -39,6 +39,7 @@ class RoomSessionStore(private val database: AppDatabase) : SessionPersistence {
                 database.chatMessageDao().insert(ChatMessageEntity(it.id,it.sessionId,it.role.name,it.content,
                     json.encodeToString(it.mentions),json.encodeToString(it.loadedSkills),json.encodeToString(it.subAgentTraces),it.createdAt))
             }
+            Unit
         }
     }
 

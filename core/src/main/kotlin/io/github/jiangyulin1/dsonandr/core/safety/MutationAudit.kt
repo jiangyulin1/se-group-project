@@ -234,6 +234,7 @@ class AuditRecoveryService(
     private val arbitrator: DeviceResourceArbitrator,
     private val onMutationStart: suspend () -> Unit = {},
     private val onMutationEnd: suspend () -> Unit = {},
+    private val policyProvider: suspend () -> BlacklistPolicy = { BlacklistPolicy() },
 ) {
     suspend fun rollback(snapshotId: String): ToolResult {
         val initial = store.getById(snapshotId)
@@ -247,7 +248,7 @@ class AuditRecoveryService(
             try {
                 val plan = Json.decodeFromString<RollbackPlan>(record.rollbackActionJson)
                 check(plan.target == record.targetEntity && plan.toolName == record.toolName)
-                check(!BlacklistPolicy().isTargetForbidden(plan.target, true))
+                check(!policyProvider().isTargetForbidden(plan.target, true))
                 if (plan.target.startsWith('/')) {
                     val resolved = channel.resolvePathJson(plan.target)
                     check(resolved.ok && resolved.stdout == plan.target) { "目标路径指向已变化，无法自动恢复" }

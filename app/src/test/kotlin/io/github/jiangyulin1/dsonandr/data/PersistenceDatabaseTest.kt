@@ -27,7 +27,7 @@ class PersistenceDatabaseTest {
     private var database: AppDatabase? = null
 
     private fun open(): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(DatabaseMigrations.FROM_1_TO_2)
+        .addMigrations(DatabaseMigrations.FROM_1_TO_2,DatabaseMigrations.FROM_2_TO_3).addCallback(AppDatabase.callbacks)
         .allowMainThreadQueries()
         .build().also { database = it }
 
@@ -62,7 +62,7 @@ class PersistenceDatabaseTest {
         assertEquals("DENY", db.approvalRecordDao().getById("approval")!!.decision)
         db.modelProfileDao().upsert(ModelProfileEntity("p","model","custom","https://example.com","m",updatedAt=3))
         assertEquals("p", db.modelProfileDao().getAll().single().id)
-        assertEquals(2, db.openHelper.writableDatabase.version)
+        assertEquals(3, db.openHelper.writableDatabase.version)
     }
 
     @Test
@@ -128,13 +128,32 @@ class PersistenceDatabaseTest {
     }
 
     @Test
+    fun versionTwoMigrationPreservesProfilesAndRepairsDuplicateActivation() = runBlocking {
+        val path=context.getDatabasePath(name)
+        path.parentFile!!.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(path,null).use { old ->
+            val sql=javaClass.getResource("/database-v2.sql")!!.readText().lineSequence().filterNot { it.startsWith("--") }.joinToString("\n")
+            sql.split(';').filter { it.isNotBlank() }.forEach { old.execSQL(it) }
+            old.execSQL("INSERT INTO model_profiles VALUES ('older','old','custom','https://old.example','m',12,1,1)")
+            old.execSQL("INSERT INTO model_profiles VALUES ('newer','new','custom','https://new.example','m',12,1,2)")
+            old.version=2
+        }
+        val db=open()
+        assertEquals(2,db.modelProfileDao().getAll().size)
+        assertEquals(listOf("newer"),db.modelProfileDao().getAll().filter { it.isActive }.map { it.id })
+        db.appSettingsDao().put(AppSettingEntity("test","{}",1))
+        assertEquals("{}",db.appSettingsDao().get("test")!!.valueJson)
+        assertEquals(3,db.openHelper.writableDatabase.version)
+    }
+
+    @Test
     fun unsupportedDowngradeFailsWithoutDestroyingData() {
         val path = context.getDatabasePath(name)
         path.parentFile!!.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(path, null).use {
             it.execSQL("CREATE TABLE sentinel (value TEXT)")
             it.execSQL("INSERT INTO sentinel VALUES ('keep')")
-            it.version = 3
+            it.version = 4
         }
         assertThrows(IllegalStateException::class.java) { open().openHelper.writableDatabase }
         database?.close()

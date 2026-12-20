@@ -104,6 +104,7 @@ fun MainConsoleScreen(container: AppContainer) {
     val summaries by container.runtimeCoordinator.sessionSummaries.collectAsState()
     val consoleState = container.consoleState
     val persistenceError by container.runtimeCoordinator.persistenceError.collectAsState()
+    val safetyConfiguration by container.safetySettings.state.collectAsState()
     val activeSessionId = consoleState.activeSessionId
 
     var channelStatus by remember { mutableStateOf(ChannelStatus(ChannelState.SERVICE_STOPPED)) }
@@ -138,8 +139,9 @@ fun MainConsoleScreen(container: AppContainer) {
         if (clean.isBlank()) return
         consoleState.appendUserMessage(activeSessionId, clean, mentions, slashCmd)
         scope.launch {
-            val prereq = container.currentDevicePrerequisite()
-            container.runtimeCoordinator.submitPrompt(
+            try {
+                val prereq = container.currentDevicePrerequisite()
+                container.runtimeCoordinator.submitPrompt(
                 sessionId = activeSessionId,
                 userPrompt = clean,
                 profile = currentProfile,
@@ -147,7 +149,8 @@ fun MainConsoleScreen(container: AppContainer) {
                 prerequisite = prereq,
                 mentions = mentions,
                 explicitSlashCmd = slashCmd,
-            )
+                )
+            } catch (_: Exception) { consoleState.reportSubmissionFailure(activeSessionId) }
         }
     }
 
@@ -681,7 +684,7 @@ fun MainConsoleScreen(container: AppContainer) {
                             container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_ONCE)
                             approvalTechExpanded = false
                         },
-                        onApproveForSession = if (activeApproval.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.MEDIUM) ({
+                        onApproveForSession = if (safetyConfiguration.allowSessionWaivers && activeApproval.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.MEDIUM) ({
                             container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN)
                             approvalTechExpanded = false
                         }) else null,

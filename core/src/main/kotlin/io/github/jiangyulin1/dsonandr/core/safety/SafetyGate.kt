@@ -114,6 +114,7 @@ class DefaultSafetyGate(
     private val snapshotStore: AuditSnapshotStore = InMemoryAuditSnapshotStore(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val fullAutoAuthorizeProvider: () -> Boolean = { false },
+    private val configurationProvider: suspend () -> SafetyConfiguration = { SafetyConfiguration() },
 ) : SafetyGate {
 
     override suspend fun evaluate(
@@ -124,9 +125,11 @@ class DefaultSafetyGate(
         rollbackActionJson: String?,
     ): GateDecision {
         val target = invocation.targetEntity ?: tool.extractTargetEntity(invocation.arguments)
+        val configuration = configurationProvider()
+        val policy = configuration.policy(context.blacklistPolicy)
         val risk = invocation.riskOverride ?: tool.riskLevel
         val checkPackageBlacklist = risk != RiskLevel.LOW || tool.name == "ui_launch_app"
-        if (context.blacklistPolicy.isTargetForbidden(target, checkPackageBlacklist)) {
+        if (policy.isTargetForbidden(target, checkPackageBlacklist)) {
             return GateDecision.HardBlock(
                 errorCode = "ERR_SAFETY_BLOCKED_BLACKLIST",
                 reason = "目标 [$target] 命中系统核心包、金融应用或受限分区黑名单，已拦截。",
@@ -141,7 +144,7 @@ class DefaultSafetyGate(
         }
 
         if (risk == RiskLevel.LOW) {
-            if (context.autoAllowReadOnly) {
+            if (context.autoAllowReadOnly && configuration.autoAllowReadOnly) {
                 return GateDecision.AutoAllow
             }
             return GateDecision.ConfirmRequired(
@@ -150,7 +153,7 @@ class DefaultSafetyGate(
                 riskLevel = RiskLevel.LOW,
                 foreground = context.isForegroundSession,
                 previewTitle = "确认执行只读工具 ${tool.name}",
-                previewDetail = target ?: invocation.arguments.toString(),
+                previewDetail = "工具：${tool.name}\n目标：${target ?: "当前环境"}\n参数：${invocation.arguments}\n${invocation.diffPreview.orEmpty()}",
             )
         }
 
@@ -169,12 +172,12 @@ class DefaultSafetyGate(
             ),
         )
 
-        if (!invocation.forceConfirmation && (context.fullAutoAuthorize || fullAutoAuthorizeProvider())) {
+        if (!invocation.forceConfirmation && (context.fullAutoAuthorize || fullAutoAuthorizeProvider() || configuration.fullAutoAuthorize)) {
             return GateDecision.AllowWithSnapshot(snapshotId)
         }
 
         val domainKey = "${tool.name}:${target.orEmpty()}"
-        if (!invocation.forceConfirmation && risk == RiskLevel.MEDIUM &&
+        if (!invocation.forceConfirmation && configuration.allowSessionWaivers && risk == RiskLevel.MEDIUM &&
             context.isForegroundSession &&
             domainKey in context.sessionDomainWaivers
         ) {

@@ -20,6 +20,7 @@ class ToolExecutionGateway(
     private val approvalStore: ApprovalRecordStore = InMemoryApprovalRecordStore(),
     private val approvalTimeoutMs: Long = 30_000L,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val configurationProvider: suspend () -> SafetyConfiguration = { SafetyConfiguration() },
 ) {
     init { require(approvalTimeoutMs > 0) }
 
@@ -72,7 +73,7 @@ class ToolExecutionGateway(
         var executionStarted = false
         val result = try {
             arbitrator.withResourceLock(tool.lockKind, target) {
-                val policy = BlacklistPolicy()
+                val policy = configurationProvider().policy()
                 val protectedTarget = policy.isTargetForbidden(target,
                     tool.riskLevel != RiskLevel.LOW || tool.name == "ui_launch_app")
                 if (protectedTarget) {
@@ -152,6 +153,15 @@ class ToolExecutionGateway(
                     }
                 }
                 val audit = MutationAudit(channel)
+                val latestPolicy = configurationProvider().policy()
+                if (screen != null && UiSafetyGuard.assess(screen,tool.name,args,latestPolicy).sensitive) {
+                    safetyGate.markSnapshotOutcome(snapshotId,AuditStatus.REJECTED)
+                    return@withResourceLock ToolResult(false,"ERR_SAFETY_SENSITIVE_UI","界面或受保护应用策略已变化，请人工接管")
+                }
+                if (latestPolicy.isTargetForbidden(target,tool.riskLevel != RiskLevel.LOW || tool.name == "ui_launch_app")) {
+                    safetyGate.markSnapshotOutcome(snapshotId,AuditStatus.REJECTED)
+                    return@withResourceLock ToolResult(false,"ERR_SAFETY_BLOCKED_BLACKLIST","安全策略已更新，目标受保护")
+                }
                 if (!audit.unchanged(prepared)) {
                     safetyGate.markSnapshotOutcome(snapshotId, AuditStatus.REJECTED)
                     return@withResourceLock ToolResult(false, "ERR_TARGET_CHANGED", "审批期间目标状态已变化，请重新核对真实变更预览")

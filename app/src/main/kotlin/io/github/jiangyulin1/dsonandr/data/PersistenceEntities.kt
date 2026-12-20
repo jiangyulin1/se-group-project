@@ -5,6 +5,9 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+@Entity(tableName = "app_settings")
+data class AppSettingEntity(@PrimaryKey val key: String, val valueJson: String, val updatedAt: Long)
+
 @Entity(tableName = "sessions", indices = [Index(value = ["updatedAt"])])
 data class SessionEntity(
     @PrimaryKey val id: String,

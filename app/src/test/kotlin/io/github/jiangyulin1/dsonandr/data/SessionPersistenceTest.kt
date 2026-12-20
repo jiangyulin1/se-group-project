@@ -26,7 +26,7 @@ class SessionPersistenceTest {
     private var database: AppDatabase? = null
     private val scopes = mutableListOf<CoroutineScope>()
     private fun open() = Room.databaseBuilder(context,AppDatabase::class.java,name)
-        .addMigrations(DatabaseMigrations.FROM_1_TO_2).allowMainThreadQueries().build().also { database=it }
+        .addMigrations(DatabaseMigrations.FROM_1_TO_2,DatabaseMigrations.FROM_2_TO_3).addCallback(AppDatabase.callbacks).allowMainThreadQueries().build().also { database=it }
     private val profile = ModelProfile("p","test","custom","https://example.com","test")
     private val prerequisite = DevicePrerequisite("test",34,ChannelStatus(ChannelState.READY))
 

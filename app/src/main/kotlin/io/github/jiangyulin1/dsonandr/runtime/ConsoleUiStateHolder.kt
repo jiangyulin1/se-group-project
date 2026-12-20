@@ -17,6 +17,7 @@ import io.github.jiangyulin1.dsonandr.ui.OverlayRunState
 import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
 import io.github.jiangyulin1.dsonandr.ui.humanizeToolName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
@@ -86,6 +87,11 @@ class ConsoleUiStateHolder(
     fun setAppForeground(foreground: Boolean) {
         appForeground = foreground
         runtimeCoordinator.foregroundSessionId = if (foreground) activeSessionId else null
+    }
+
+    fun reportSubmissionFailure(sessionId: String) {
+        sessionRunning[sessionId]=false
+        persistenceFeedback="配置或本地记录不可用，本轮任务未启动，请修复后重试"
     }
 
     private fun restorePersistedHistory() {
