@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         ModelProfileEntity::class,
     ],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
@@ -36,7 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "ds-on-andr.db",
-            ).fallbackToDestructiveMigration(dropAllTables = true)
+            ).addMigrations(DatabaseMigrations.FROM_1_TO_2)
                 .build()
                 .also { instance = it }
         }

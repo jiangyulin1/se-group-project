@@ -34,8 +34,16 @@ jobs:
           SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
           if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
       - uses: gradle/actions/setup-gradle@v4
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug
+      - name: Test Room persistence and assemble Debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload database schemas and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas-and-tests
+          path: |
+            app/schemas/
+            app/build/reports/tests/testDebugUnitTest/
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
