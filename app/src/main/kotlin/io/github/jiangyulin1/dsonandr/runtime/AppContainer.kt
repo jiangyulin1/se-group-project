@@ -13,6 +13,7 @@ import io.github.jiangyulin1.dsonandr.core.channel.PrivilegedChannel
 import io.github.jiangyulin1.dsonandr.core.model.DevicePrerequisite
 import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
 import io.github.jiangyulin1.dsonandr.core.safety.BlacklistPolicy
+import io.github.jiangyulin1.dsonandr.core.safety.AuditRecoveryService
 import io.github.jiangyulin1.dsonandr.core.safety.DefaultSafetyGate
 import io.github.jiangyulin1.dsonandr.core.safety.DeviceResourceArbitrator
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
@@ -76,6 +77,7 @@ class AppContainer(
         safetyGate = safetyGate,
         arbitrator = arbitrator,
         contextAssembler = contextAssembler,
+        approvalStore = persistence.approvalStore,
     )
     val coordinatorAgent = CoordinatorAgent(
         llmClient = llmClient,
@@ -85,6 +87,11 @@ class AppContainer(
         gateway = toolGateway,
     )
     private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val auditRecovery = AuditRecoveryService(persistence.auditSnapshotStore(), privilegedChannel, arbitrator)
+
+    init {
+        containerScope.launch { persistence.approvalStore.recoverInterrupted() }
+    }
 
     val runtimeCoordinator = AgentRuntimeCoordinator(
         coordinatorAgent = coordinatorAgent,

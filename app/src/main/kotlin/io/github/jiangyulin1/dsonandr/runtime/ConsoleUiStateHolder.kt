@@ -98,6 +98,9 @@ class ConsoleUiStateHolder(
                 when (ev) {
                     is AgentEvent.StateChanged -> {
                         sessionRunning[ev.sessionId] = ev.state == SessionState.RUNNING
+                        if (ev.state == SessionState.CANCELLED || ev.state == SessionState.FAILED) {
+                            pendingApprovals.remove(ev.sessionId)
+                        }
                     }
                     is AgentEvent.SubAgentUpdated -> {
                         val list = sessionTraces.getOrPut(ev.sessionId) { mutableStateListOf() }
@@ -118,6 +121,9 @@ class ConsoleUiStateHolder(
                         }
                     }
                     is AgentEvent.ToolFinished -> {
+                        if (ev.result.errorCode == "ERR_SAFETY_USER_DENIED") {
+                            pendingApprovals.remove(ev.sessionId)
+                        }
                         val list = sessionToolLogs.getOrPut(ev.sessionId) { mutableStateListOf() }
                         val idx = list.indexOfFirst { it.callId == ev.callId }
                         val updated = UiToolLogItem(

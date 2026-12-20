@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SessionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(session: SessionEntity)
+
     @Upsert
     suspend fun upsert(session: SessionEntity)
 
@@ -107,6 +110,9 @@ interface ApprovalRecordDao {
 
     @Query("UPDATE approval_records SET decision = :decision, resolvedAt = :resolvedAt WHERE approvalId = :approvalId AND decision IS NULL")
     suspend fun resolve(approvalId: String, decision: String, resolvedAt: Long): Int
+
+    @Query("UPDATE approval_records SET decision = 'TIMEOUT', resolvedAt = :resolvedAt WHERE decision IS NULL")
+    suspend fun resolveInterrupted(resolvedAt: Long): Int
 }
 
 @Dao

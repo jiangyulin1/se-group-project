@@ -9,6 +9,8 @@ import io.github.jiangyulin1.dsonandr.core.agent.CachedToolDecision
 import io.github.jiangyulin1.dsonandr.core.model.AuditSnapshotRecord
 import io.github.jiangyulin1.dsonandr.core.model.AuditStatus
 import io.github.jiangyulin1.dsonandr.core.model.RiskLevel
+import io.github.jiangyulin1.dsonandr.core.model.GateDecision
+import io.github.jiangyulin1.dsonandr.core.model.ApprovalDecision
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -104,6 +106,23 @@ class PersistenceDatabaseTest {
         assertEquals(1, db.approvalRecordDao().resolve("p","ALLOW_ONCE",2))
         assertEquals(0, db.approvalRecordDao().resolve("p","DENY",3))
         assertEquals("ALLOW_ONCE", db.approvalRecordDao().getById("p")!!.decision)
+    }
+
+    @Test
+    fun approvalRepositoryPersistsBeforeSessionWriteAndReconcilesInterruptedRequests() = runBlocking {
+        val db = open()
+        val store = RoomApprovalRecordStore(db) { 10L }
+        val request = GateDecision.ConfirmRequired("p","s",RiskLevel.HIGH,true,"title","detail")
+        store.save(request,1)
+        assertNotNull(db.sessionDao().getById("s"))
+        assertNull(db.approvalRecordDao().getById("p")!!.decision)
+        val afterRestart = RoomApprovalRecordStore(db) { 20L }
+        afterRestart.recoverInterrupted()
+        assertEquals("TIMEOUT",db.approvalRecordDao().getById("p")!!.decision)
+        afterRestart.save(request.copy(approvalId="p2"),21)
+        afterRestart.resolve("p2",ApprovalDecision.ALLOW_ONCE,22)
+        assertEquals("ALLOW_ONCE",db.approvalRecordDao().getById("p2")!!.decision)
+        assertEquals(22L,db.approvalRecordDao().getById("p2")!!.resolvedAt)
     }
 
     @Test
