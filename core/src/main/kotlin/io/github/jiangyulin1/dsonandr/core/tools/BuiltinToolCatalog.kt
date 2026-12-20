@@ -114,7 +114,7 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val root = args.str("root_path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 root_path")
             val n = (args.int("top_n") ?: 10).coerceIn(1, 50)
-            val res = channel.execCommandJson("du -sh \"$root\"/* 2>/dev/null | sort -hr | head -n $n")
+            val res = channel.execCommandJson("du -sk \"$root\"/* 2>/dev/null | sort -rn | head -n $n")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }

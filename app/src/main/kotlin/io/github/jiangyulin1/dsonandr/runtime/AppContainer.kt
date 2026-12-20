@@ -19,10 +19,14 @@ import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.data.EncryptedKeyStore
 import io.github.jiangyulin1.dsonandr.data.ModelProfileEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
+import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -80,13 +84,26 @@ class AppContainer(
         skillLoader = skillLoader,
         gateway = toolGateway,
     )
+    private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val runtimeCoordinator = AgentRuntimeCoordinator(
         coordinatorAgent = coordinatorAgent,
         channel = privilegedChannel,
     )
+    val uiOverlay = UiAutomationOverlay(
+        context = appContext,
+        onPauseToggle = { paused ->
+            if (paused) arbitrator.pauseUi() else arbitrator.resumeUi()
+        },
+        onEmergencyStop = {
+            arbitrator.resumeUi()
+            containerScope.launch { runtimeCoordinator.emergencyStopAllUiTasks() }
+        },
+    )
     val consoleState = ConsoleUiStateHolder(
         runtimeCoordinator = runtimeCoordinator,
         persistence = persistence,
+        uiOverlay = uiOverlay,
     )
 
     suspend fun currentDevicePrerequisite(): DevicePrerequisite {

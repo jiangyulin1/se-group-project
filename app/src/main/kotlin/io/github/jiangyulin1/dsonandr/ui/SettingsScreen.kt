@@ -1,5 +1,6 @@
 package io.github.jiangyulin1.dsonandr.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +100,8 @@ fun SettingsScreen(
         onRefreshChannel()
         reloadAudits()
     }
+
+    BackHandler(onBack = onBack)
 
     Column(
         modifier = Modifier
