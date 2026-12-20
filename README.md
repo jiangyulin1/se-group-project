@@ -28,6 +28,8 @@
 | [06-智能体设计专章](docs/06-智能体设计专章.md) | 第 16 章专章：感知-决策-执行闭环、4 层上下文与 Skill 路由、资源仲裁、缓存与伦理风险 |
 | [07-测试计划与白盒黑盒用例](docs/07-测试计划与白盒黑盒用例.md) | 白盒流图与环形复杂度、黑盒等价类用例、MockShizukuAgent 决策正确性验证 |
 | [08-敏捷开发记录与团队分工](docs/08-敏捷开发记录与团队分工.md) | 5 人团队分工及贡献比表（单列智能体模块）、三轮 Sprint 开发记录与里程碑计划 |
+| [09-软件使用手册](docs/09-软件使用手册.md) | 安装配置、日常对话、手机系统协助、一键完全授权与悬浮接管条操作说明 |
+| [最终课程交付物汇总](deliverables/README-交付清单核对.md) | 16 章课程实验报告、12 页课堂分享 PPT 与 5 人发言稿、团队贡献 Excel 及 3 分钟演示脚本 |
 | [CONTRIBUTING](docs/CONTRIBUTING.md) | GitHub 分支模型、Commit 规范、Pull Request 评审清单与版本标签约定 |
 
 ---
@@ -73,7 +75,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## 当前里程碑状态（`v0.9.0` 归档基线）
+## 当前里程碑状态（`v1.0.2` 终版封版基线）
 
-- **CI 流水线状态**：`:core:test` 与 `:app:assembleDebug` 均稳定通过（最新归档构建 CI Run `50495401577`）。
-- **真机验收基线**：已在 **Xiaomi 15（Android 16 / API 36 / HyperOS OS3.0）** 上通过无线调试与 Shizuku（`UID 2000`）完成冷启动、常驻守护自检、保活白名单自举、`deepseek-flash` 直连、存储巡检、权限与 `AppOps` 审计、高危审批双分支及配置文件 Diff 原子写回（含 `.bak` 备份）全链路验收。详细实测记录见 [docs/07-测试计划与白盒黑盒用例.md](docs/07-测试计划与白盒黑盒用例.md) 与 [docs/devlog/2026-12-19-v0.9.0-archive.md](docs/devlog/2026-12-19-v0.9.0-archive.md)。
+- **CI 流水线状态**：`:core:test`（22/22 单元测试）与 `:app:assembleDebug` 均稳定绿灯通过（最新构建 CI Run `50609431309`）。
+- **真机验收基线**：已在 **Xiaomi 15（Android 16 / API 36 / HyperOS OS3.0）** 上完成消费级极简界面、专属图标、冷启动历史对话恢复、15 步零弹窗存储体检、权限与 `AppOps` 审计、配置 Diff 原子写回（含 `.bak` 一键撤销）、原生中文剪贴板粘贴及四态悬浮人机接管条全链路验收。详细实测记录见 [docs/07-测试计划与白盒黑盒用例.md](docs/07-测试计划与白盒黑盒用例.md)。
