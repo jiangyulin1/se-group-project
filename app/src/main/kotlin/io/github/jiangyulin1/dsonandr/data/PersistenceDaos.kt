@@ -48,6 +48,9 @@ interface AuditSnapshotDao {
 
     @Query("SELECT * FROM audit_snapshots WHERE sessionId = :sessionId ORDER BY createdAt DESC")
     suspend fun getForSession(sessionId: String): List<AuditSnapshotEntity>
+
+    @Query("SELECT * FROM audit_snapshots ORDER BY createdAt DESC LIMIT 30")
+    suspend fun getRecent(): List<AuditSnapshotEntity>
 }
 
 @Dao

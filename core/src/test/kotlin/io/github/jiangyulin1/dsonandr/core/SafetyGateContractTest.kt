@@ -111,4 +111,38 @@ class SafetyGateContractTest {
         val bgConfirm = assertIs<GateDecision.ConfirmRequired>(p7)
         assertFalse(bgConfirm.foreground)
     }
+
+    @Test
+    fun `fullAutoAuthorize auto-allows regular writes with snapshot while preserving hard blocks`() = runTest {
+        val store = InMemoryAuditSnapshotStore()
+        val gate = DefaultSafetyGate(store, fullAutoAuthorizeProvider = { true })
+
+        val fileDelete = registry.get("file_delete")!!
+        val uiInput = registry.get("ui_input")!!
+
+        // 常规高危写操作免弹窗放行，但照常写入快照
+        val allowed = gate.evaluate(
+            fileDelete,
+            ToolInvocation("c_auto", "file_delete", buildJsonObject { put("path", "/sdcard/Download/old.apk") }),
+            GateEvaluationContext("s1", isForegroundSession = true),
+        )
+        val snap = assertIs<GateDecision.AllowWithSnapshot>(allowed)
+        assertNotNull(store.getById(snap.snapshotId))
+
+        // 系统受保护路径依然硬拦截
+        val blocked = gate.evaluate(
+            fileDelete,
+            ToolInvocation("c_blk", "file_delete", buildJsonObject { put("path", "/system/bin/sh") }),
+            GateEvaluationContext("s1", isForegroundSession = true),
+        )
+        assertIs<GateDecision.HardBlock>(blocked)
+
+        // 敏感界面依然强制交还人工
+        val handoff = gate.evaluate(
+            uiInput,
+            ToolInvocation("c_sens", "ui_input", buildJsonObject { put("text", "secret") }, isSensitiveUiDetected = true),
+            GateEvaluationContext("s1", isForegroundSession = true),
+        )
+        assertIs<GateDecision.SensitiveHandoff>(handoff)
+    }
 }
