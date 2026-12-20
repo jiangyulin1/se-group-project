@@ -24,11 +24,13 @@ def certificate_digest(apk, sdk):
         raise ValueError("APK signature verification failed.")
     # v3.1 reports SDK-range signers instead of numbered signers. Pin every
     # reported range to the same certificate; key rotation needs a separate policy.
-    digests = re.findall(r"^Signer (?:#\d+|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
+    digests = re.findall(r"^Signer (?:#\d+(?: \(current signer\))?|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
                          checked.stdout, re.MULTILINE)
     normalized = {digest.replace(":", "").lower() for digest in digests}
     if not re.search(r"^Number of signers: 1\s*$", checked.stdout, re.MULTILINE) or len(normalized) != 1:
-        raise ValueError("Exactly one expected APK signer is required.")
+        metadata = "\n".join(line for line in checked.stdout.splitlines()
+                             if line.startswith(("Signer ", "Number of signers:")))
+        raise ValueError("Exactly one expected APK signer is required. Public signer metadata:\n" + metadata)
     digest = normalized.pop()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("APK certificate fingerprint is invalid.")
