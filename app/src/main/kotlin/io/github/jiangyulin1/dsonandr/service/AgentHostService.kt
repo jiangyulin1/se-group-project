@@ -61,33 +61,39 @@ class AgentHostService : Service() {
         serviceScope.launch {
             runtime.sessionSummaries.collect { summaries ->
                 val running = summaries.count { it.state == SessionState.RUNNING || it.state == SessionState.PLANNING }
-                val pending = summaries.count { it.pendingApprovalId != null }
+                val pending = runtime.pendingApprovalRequests.value.size
                 nm.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(running, pending))
             }
         }
 
         serviceScope.launch {
-            runtime.events.collect { ev ->
-                if (ev is AgentEvent.ApprovalRequested && !ev.request.foreground) {
+            var notified = emptySet<Int>()
+            runtime.pendingApprovalRequests.collect { requests ->
+                val background = requests.filter { !it.foreground }
+                val currentIds = background.map { it.approvalId.hashCode() }.toSet()
+                (notified - currentIds).forEach { nm.cancel(it) }
+                notified = currentIds
+                for (request in background) {
                     val openIntent = Intent(this@AgentHostService, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                        putExtra(EXTRA_SESSION_ID, ev.sessionId)
+                        putExtra(EXTRA_SESSION_ID, request.sessionId)
                     }
                     val pi = PendingIntent.getActivity(
                         this@AgentHostService,
-                        ev.request.approvalId.hashCode(),
+                        request.approvalId.hashCode(),
                         openIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     )
                     val notification = NotificationCompat.Builder(this@AgentHostService, CHANNEL_APPROVAL_ID)
                         .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                        .setContentTitle("后台任务等待审批：${ev.request.previewTitle}")
-                        .setContentText(ev.request.previewDetail.take(120))
+                        .setContentTitle("后台任务等待审批：${request.previewTitle}")
+                        .setContentText(request.previewDetail.take(120))
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
                         .setContentIntent(pi)
                         .build()
-                    nm.notify(ev.request.approvalId.hashCode(), notification)
+                    nm.notify(request.approvalId.hashCode(), notification)
                 }
             }
         }

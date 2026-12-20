@@ -10,6 +10,7 @@ import io.github.jiangyulin1.dsonandr.core.model.MentionEntity
 import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
 import io.github.jiangyulin1.dsonandr.core.model.SessionState
 import io.github.jiangyulin1.dsonandr.core.model.SessionSummary
+import io.github.jiangyulin1.dsonandr.core.safety.PendingApprovalQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,15 +45,17 @@ class AgentRuntimeCoordinator(
         var pendingApprovalId: String? = null,
         var updatedAt: Long = System.currentTimeMillis(),
         val history: MutableList<ChatMessage> = mutableListOf(),
-        val waivers: MutableSet<String> = mutableSetOf(),
+        val waivers: MutableSet<String> = ConcurrentHashMap.newKeySet(),
         var activeJob: Job? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, SessionSlot>()
-    private val pendingApprovals = ConcurrentHashMap<String, CompletableDeferred<ApprovalDecision>>()
+    private val pendingApprovals = PendingApprovalQueue()
+    val pendingApprovalRequests = pendingApprovals.requests
 
     @Volatile
     var foregroundSessionId: String? = null
+        set(value) { field = value; pendingApprovals.setForeground(value) }
 
     private val _sessionSummaries = MutableStateFlow<List<SessionSummary>>(emptyList())
     val sessionSummaries: StateFlow<List<SessionSummary>> = _sessionSummaries.asStateFlow()
@@ -98,15 +101,13 @@ class AgentRuntimeCoordinator(
                     _events.emit(ev)
                 },
                 approvalPrompter = { req ->
-                    val deferred = pendingApprovals.getOrPut(req.approvalId) { CompletableDeferred() }
-                    slot.pendingApprovalId = req.approvalId
-                    updateState(slot, SessionState.WAITING_APPROVAL)
+                    val deferred = pendingApprovals.register(req)
+                    refreshApprovalState(slot)
                     try {
                         deferred.await()
                     } finally {
                         pendingApprovals.remove(req.approvalId)
-                        slot.pendingApprovalId = null
-                        updateState(slot, SessionState.RUNNING)
+                        refreshApprovalState(slot)
                     }
                 },
             )
@@ -158,13 +159,12 @@ class AgentRuntimeCoordinator(
     }
 
     fun resolveApproval(approvalId: String, decision: ApprovalDecision): Boolean {
-        val deferred = pendingApprovals[approvalId] ?: return false
-        return deferred.complete(decision)
+        return pendingApprovals.resolve(approvalId, decision)
     }
 
     fun cancelSession(sessionId: String) {
         val slot = sessions[sessionId] ?: return
-        slot.pendingApprovalId?.let { resolveApproval(it, ApprovalDecision.DENY) }
+        pendingApprovals.rejectSession(sessionId)
         slot.activeJob?.cancel()
         updateStateSyncOrPublish(slot, SessionState.CANCELLED)
         _events.tryEmit(AgentEvent.StateChanged(slot.sessionId, SessionState.CANCELLED))
@@ -172,7 +172,7 @@ class AgentRuntimeCoordinator(
 
     suspend fun emergencyStopAllUiTasks() {
         sessions.values.forEach { slot ->
-            slot.pendingApprovalId?.let { resolveApproval(it, ApprovalDecision.DENY) }
+            pendingApprovals.rejectSession(slot.sessionId)
             slot.activeJob?.cancel()
             if (slot.state == SessionState.RUNNING || slot.state == SessionState.WAITING_APPROVAL || slot.state == SessionState.PLANNING) {
                 slot.state = SessionState.CANCELLED
@@ -197,14 +197,24 @@ class AgentRuntimeCoordinator(
                 publishSummaries()
             }
             is AgentEvent.ApprovalRequested -> {
-                pendingApprovals.putIfAbsent(event.request.approvalId, CompletableDeferred())
-                slot.pendingApprovalId = event.request.approvalId
-                slot.state = SessionState.WAITING_APPROVAL
-                slot.updatedAt = System.currentTimeMillis()
-                publishSummaries()
+                pendingApprovals.register(event.request)
+                refreshApprovalState(slot)
+            }
+            is AgentEvent.ApprovalResolved -> {
+                pendingApprovals.remove(event.approvalId)
+                refreshApprovalState(slot)
             }
             else -> Unit
         }
+    }
+
+    private fun refreshApprovalState(slot: SessionSlot) {
+        val remaining = pendingApprovals.forSession(slot.sessionId)
+        slot.pendingApprovalId = remaining.firstOrNull()?.approvalId
+        if (remaining.isNotEmpty()) slot.state = SessionState.WAITING_APPROVAL
+        else if (slot.state == SessionState.WAITING_APPROVAL) slot.state = SessionState.RUNNING
+        slot.updatedAt = System.currentTimeMillis()
+        publishSummaries()
     }
 
     private suspend fun updateState(slot: SessionSlot, newState: SessionState) {

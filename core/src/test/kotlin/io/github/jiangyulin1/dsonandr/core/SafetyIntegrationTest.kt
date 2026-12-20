@@ -60,7 +60,7 @@ class SafetyIntegrationTest {
         val result = gateway(channel).runToolCall(
             LlmToolCall("c","ui_input","""{"text":"hello"}"""),env())
         assertTrue(result.ok)
-        assertEquals("dumpUiTree",channel.recordedCommands.single())
+        assertEquals(listOf("dumpUiTree", "dumpUiTree"),channel.recordedCommands.toList())
         assertEquals(UiInputEvent.TextViaClipboard("hello"),channel.recordedInputs.single())
     }
 

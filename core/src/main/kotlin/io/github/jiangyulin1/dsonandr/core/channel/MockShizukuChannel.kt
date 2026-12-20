@@ -24,6 +24,7 @@ class MockShizukuChannel(
     val recordedCommands = CopyOnWriteArrayList<String>()
     val recordedInputs = CopyOnWriteArrayList<UiInputEvent>()
     val recordedFileWrites = CopyOnWriteArrayList<Triple<String, String, String>>()
+    val resolvedPaths = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile var abortedCount: Int = 0
         private set
 
@@ -43,6 +44,8 @@ class MockShizukuChannel(
 
     override suspend fun probeIdentity(): ShellResult =
         ShellResult(ok = true, exitCode = 0, stdout = "uid=${channelStatus.uid ?: 2000}(shell)")
+
+    override suspend fun resolvePathJson(path: String): ShellResult = ShellResult(true, 0, resolvedPaths[path] ?: path)
 
     override suspend fun execCommandJson(
         command: String,

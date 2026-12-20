@@ -79,6 +79,7 @@ import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 private val BrandBlue = Color(0xFF4D6BFE)
@@ -190,7 +191,8 @@ fun MainConsoleScreen(container: AppContainer) {
     val activeTraces = consoleState.sessionTraces[activeSessionId].orEmpty()
     val activeToolLogs = consoleState.sessionToolLogs[activeSessionId].orEmpty()
     val activeStreaming = consoleState.sessionStreamingText[activeSessionId].orEmpty()
-    val activeApproval = consoleState.pendingApprovals[activeSessionId]
+    val activeApproval = consoleState.pendingApprovals.values.filter { it.sessionId == activeSessionId }
+        .minWithOrNull(compareBy<GateDecision.ConfirmRequired> { it.createdAt }.thenBy { it.approvalId })
     val isRunning = consoleState.sessionRunning[activeSessionId] == true
 
     LaunchedEffect(activeMessages.size, activeStreaming.length, activeToolLogs.size) {
@@ -667,14 +669,16 @@ fun MainConsoleScreen(container: AppContainer) {
                         onToggleTech = { approvalTechExpanded = !approvalTechExpanded },
                         onDeny = {
                             container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.DENY)
-                            consoleState.pendingApprovals.remove(activeSessionId)
                             approvalTechExpanded = false
                         },
                         onApprove = {
                             container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_ONCE)
-                            consoleState.pendingApprovals.remove(activeSessionId)
                             approvalTechExpanded = false
                         },
+                        onApproveForSession = if (activeApproval.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.MEDIUM) ({
+                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN)
+                            approvalTechExpanded = false
+                        }) else null,
                     )
                 }
 
@@ -975,7 +979,13 @@ private fun PlainApprovalCard(
     onToggleTech: () -> Unit,
     onDeny: () -> Unit,
     onApprove: () -> Unit,
+    onApproveForSession: (() -> Unit)? = null,
 ) {
+    var now by remember(approval.approvalId) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(approval.approvalId) {
+        while (now < approval.expiresAt) { delay(250); now = System.currentTimeMillis() }
+    }
+    val remaining = ((approval.expiresAt - now).coerceAtLeast(0L) + 999) / 1000
     val lines = approval.previewDetail.lines()
     val rawTool = lines.firstOrNull { it.startsWith("工具：") }?.removePrefix("工具：")?.trim().orEmpty()
     val rawTarget = lines.firstOrNull { it.startsWith("目标：") }?.removePrefix("目标：")?.trim().orEmpty()
@@ -1009,6 +1019,7 @@ private fun PlainApprovalCard(
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFF111827),
             )
+            Text("风险：${approval.riskLevel.name} · 剩余 ${remaining} 秒，超时自动拒绝", fontSize = 12.sp)
             Text(
                 text = plainSummary,
                 fontSize = 12.sp,
@@ -1040,13 +1051,18 @@ private fun PlainApprovalCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
+                    enabled = remaining > 0,
                     onClick = onDeny,
                 ) { Text("暂不执行", maxLines = 1) }
                 Button(
                     modifier = Modifier.weight(1f),
+                    enabled = remaining > 0,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
                     onClick = onApprove,
                 ) { Text("确认执行", maxLines = 1) }
+            }
+            if (onApproveForSession != null) {
+                TextButton(enabled = remaining > 0, onClick = onApproveForSession) { Text("本会话同工具、同目标允许") }
             }
         }
     }

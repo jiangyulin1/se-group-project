@@ -71,12 +71,24 @@ class ConsoleUiStateHolder(
     val sessionRunning = mutableStateMapOf<String, Boolean>()
     val pendingApprovals = mutableStateMapOf<String, GateDecision.ConfirmRequired>()
     private val uiStepCounts = mutableMapOf<String, Int>()
+    private var appForeground = false
 
     init {
         sessionTitles[activeSessionId] = "新对话"
-        runtimeCoordinator.foregroundSessionId = activeSessionId
         restorePersistedHistory()
         observeRuntimeEvents()
+        scope.launch {
+            runtimeCoordinator.pendingApprovalRequests.collect { requests ->
+                val ids = requests.map { it.approvalId }.toSet()
+                pendingApprovals.keys.toList().filter { it !in ids }.forEach { pendingApprovals.remove(it) }
+                requests.forEach { pendingApprovals[it.approvalId] = it }
+            }
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+        runtimeCoordinator.foregroundSessionId = if (foreground) activeSessionId else null
     }
 
     private fun restorePersistedHistory() {
@@ -98,9 +110,6 @@ class ConsoleUiStateHolder(
                 when (ev) {
                     is AgentEvent.StateChanged -> {
                         sessionRunning[ev.sessionId] = ev.state == SessionState.RUNNING
-                        if (ev.state == SessionState.CANCELLED || ev.state == SessionState.FAILED) {
-                            pendingApprovals.remove(ev.sessionId)
-                        }
                     }
                     is AgentEvent.SubAgentUpdated -> {
                         val list = sessionTraces.getOrPut(ev.sessionId) { mutableStateListOf() }
@@ -121,9 +130,6 @@ class ConsoleUiStateHolder(
                         }
                     }
                     is AgentEvent.ToolFinished -> {
-                        if (ev.result.errorCode == "ERR_SAFETY_USER_DENIED") {
-                            pendingApprovals.remove(ev.sessionId)
-                        }
                         val list = sessionToolLogs.getOrPut(ev.sessionId) { mutableStateListOf() }
                         val idx = list.indexOfFirst { it.callId == ev.callId }
                         val updated = UiToolLogItem(
@@ -155,7 +161,6 @@ class ConsoleUiStateHolder(
                         }
                     }
                     is AgentEvent.ApprovalRequested -> {
-                        pendingApprovals[ev.sessionId] = ev.request
                         val step = uiStepCounts[ev.sessionId] ?: 0
                         if (step > 0) {
                             uiOverlay?.updateState(
@@ -172,7 +177,6 @@ class ConsoleUiStateHolder(
                     is AgentEvent.TurnCompleted -> {
                         sessionRunning[ev.sessionId] = false
                         sessionStreamingText.remove(ev.sessionId)
-                        pendingApprovals.remove(ev.sessionId)
                         val steps = uiStepCounts.remove(ev.sessionId) ?: 0
                         if (steps > 0) {
                             uiOverlay?.updateState(
@@ -217,7 +221,7 @@ class ConsoleUiStateHolder(
 
     fun selectSession(sessionId: String) {
         activeSessionId = sessionId
-        runtimeCoordinator.foregroundSessionId = sessionId
+        runtimeCoordinator.foregroundSessionId = if (appForeground) sessionId else null
         if (sessionMessages[sessionId].isNullOrEmpty()) {
             scope.launch {
                 val rows = withContext(Dispatchers.IO) {

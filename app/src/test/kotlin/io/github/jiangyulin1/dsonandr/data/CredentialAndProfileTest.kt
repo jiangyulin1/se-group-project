@@ -40,7 +40,14 @@ class CredentialAndProfileTest {
         val refusing = object : SharedPreferences by secure {
             override fun edit(): SharedPreferences.Editor {
                 val editor = secure.edit()
-                return object : SharedPreferences.Editor by editor { override fun commit() = false }
+                return object : SharedPreferences.Editor by editor {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                        editor.putString(key, value)
+                        return this
+                    }
+                    override fun remove(key: String?): SharedPreferences.Editor { editor.remove(key); return this }
+                    override fun commit() = false
+                }
             }
         }
         assertThrows(KeyStorageException::class.java) {

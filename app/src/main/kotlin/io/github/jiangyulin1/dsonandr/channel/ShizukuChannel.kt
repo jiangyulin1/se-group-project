@@ -92,6 +92,8 @@ class ShizukuChannel(
 
     override suspend fun probeIdentity(): ShellResult = withDaemon { it.probeIdentity() }
 
+    override suspend fun resolvePathJson(path: String): ShellResult = withDaemon { it.resolvePathJson(path) }
+
     override suspend fun execCommandJson(command: String, timeoutMs: Long, maxOutputBytes: Int): ShellResult =
         withDaemon { it.execCommandJson(command, timeoutMs, maxOutputBytes) }
 

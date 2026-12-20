@@ -5,6 +5,7 @@ package io.github.jiangyulin1.dsonandr;
  */
 interface IPrivilegedDaemon {
     String probeIdentity();
+    String resolvePathJson(String path);
     String execCommandJson(String command, long timeoutMs, int maxOutputBytes);
     String listDirectoryJson(String path, int maxEntries, boolean sortBySize);
     String dumpUiTreeJson(boolean includeBase64Preview);

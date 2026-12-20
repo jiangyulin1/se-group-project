@@ -15,6 +15,9 @@ interface PrivilegedChannel {
 
     suspend fun probeIdentity(): ShellResult
 
+    suspend fun resolvePathJson(path: String): ShellResult =
+        ShellResult(false, -1, errorCode = "ERR_PATH_RESOLUTION_UNAVAILABLE")
+
     suspend fun execCommandJson(
         command: String,
         timeoutMs: Long = 30_000L,

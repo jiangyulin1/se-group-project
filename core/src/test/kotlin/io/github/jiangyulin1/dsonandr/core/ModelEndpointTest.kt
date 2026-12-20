@@ -20,7 +20,7 @@ class ModelEndpointTest {
     @Test fun switchingEndpointDoesNotSendTheOldCredential() = runTest {
         val received = mutableListOf<String?>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/chat/completions") { exchange ->
+        server.createContext("/v1/chat/completions") { exchange ->
             received.add(exchange.requestHeaders.getFirst("Authorization"))
             exchange.requestBody.use { it.readBytes() }
             val body = """{"choices":[{"message":{"content":"ok"}}]}""".toByteArray()
