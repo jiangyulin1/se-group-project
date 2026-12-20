@@ -14,6 +14,7 @@ import io.github.jiangyulin1.dsonandr.core.model.SubAgentTrace
 import io.github.jiangyulin1.dsonandr.data.ChatMessageEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
 import io.github.jiangyulin1.dsonandr.data.SessionEntity
+import io.github.jiangyulin1.dsonandr.ui.OverlayRunState
 import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
 import io.github.jiangyulin1.dsonandr.ui.humanizeToolName
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,7 @@ class ConsoleUiStateHolder(
     val sessionStreamingText = mutableStateMapOf<String, String>()
     val sessionRunning = mutableStateMapOf<String, Boolean>()
     val pendingApprovals = mutableStateMapOf<String, GateDecision.ConfirmRequired>()
+    private val uiStepCounts = mutableMapOf<String, Int>()
 
     init {
         sessionTitles[activeSessionId] = "新对话"
@@ -106,7 +108,13 @@ class ConsoleUiStateHolder(
                         val list = sessionToolLogs.getOrPut(ev.sessionId) { mutableStateListOf() }
                         list.add(UiToolLogItem(ev.callId, ev.toolName, ev.target))
                         if (ev.toolName.startsWith("ui_")) {
-                            uiOverlay?.showOrUpdate("正在${humanizeToolName(ev.toolName)}...")
+                            val step = (uiStepCounts[ev.sessionId] ?: 0) + 1
+                            uiStepCounts[ev.sessionId] = step
+                            uiOverlay?.updateState(
+                                runState = OverlayRunState.RUNNING,
+                                stepCount = step,
+                                detail = "正在${humanizeToolName(ev.toolName)}...",
+                            )
                         }
                     }
                     is AgentEvent.ToolFinished -> {
@@ -125,9 +133,31 @@ class ConsoleUiStateHolder(
                             },
                         )
                         if (idx >= 0) list[idx] = updated else list.add(updated)
+                        if (ev.toolName.startsWith("ui_") && !ev.result.ok) {
+                            val step = uiStepCounts[ev.sessionId] ?: 1
+                            val reason = when (ev.result.errorCode) {
+                                "ERR_SAFETY_SENSITIVE_UI" -> "检测到密码或支付界面，请手动处理"
+                                "ERR_SHIZUKU_INJECT_DENIED" -> "模拟点击被拒，请确认开启 USB 安全调试"
+                                "ERR_SAFETY_USER_DENIED" -> "已按你的决定取消该步操作"
+                                else -> ev.result.message.take(24).ifBlank { "操作未生效，可点接管手动修正" }
+                            }
+                            uiOverlay?.updateState(
+                                runState = OverlayRunState.BLOCKED,
+                                stepCount = step,
+                                detail = reason,
+                            )
+                        }
                     }
                     is AgentEvent.ApprovalRequested -> {
                         pendingApprovals[ev.sessionId] = ev.request
+                        val step = uiStepCounts[ev.sessionId] ?: 0
+                        if (step > 0) {
+                            uiOverlay?.updateState(
+                                runState = OverlayRunState.BLOCKED,
+                                stepCount = step,
+                                detail = "需要你的确认，请切回应用批准",
+                            )
+                        }
                     }
                     is AgentEvent.AssistantDelta -> {
                         val prev = sessionStreamingText[ev.sessionId].orEmpty()
@@ -137,7 +167,17 @@ class ConsoleUiStateHolder(
                         sessionRunning[ev.sessionId] = false
                         sessionStreamingText.remove(ev.sessionId)
                         pendingApprovals.remove(ev.sessionId)
-                        uiOverlay?.hide()
+                        val steps = uiStepCounts.remove(ev.sessionId) ?: 0
+                        if (steps > 0) {
+                            uiOverlay?.updateState(
+                                runState = OverlayRunState.COMPLETED,
+                                stepCount = steps,
+                                detail = "界面任务已全部完成",
+                                autoHideDelayMs = 2_200L,
+                            )
+                        } else {
+                            uiOverlay?.hide()
+                        }
                         val msgId = "a_${System.nanoTime()}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
                         msgs.add(UiMessageItem(msgId, isUser = false, text = ev.finalText))
@@ -146,7 +186,17 @@ class ConsoleUiStateHolder(
                     is AgentEvent.ErrorOccurred -> {
                         sessionRunning[ev.sessionId] = false
                         sessionStreamingText.remove(ev.sessionId)
-                        uiOverlay?.hide()
+                        val steps = uiStepCounts.remove(ev.sessionId) ?: 0
+                        if (steps > 0) {
+                            uiOverlay?.updateState(
+                                runState = OverlayRunState.BLOCKED,
+                                stepCount = steps,
+                                detail = ev.message.take(24).ifBlank { "任务异常中断" },
+                                autoHideDelayMs = 4_500L,
+                            )
+                        } else {
+                            uiOverlay?.hide()
+                        }
                         val msgId = "e_${System.nanoTime()}"
                         val friendly = "抱歉，刚才处理时遇到一点问题：${ev.message}"
                         val msgs = sessionMessages.getOrPut(ev.sessionId) { mutableStateListOf() }
