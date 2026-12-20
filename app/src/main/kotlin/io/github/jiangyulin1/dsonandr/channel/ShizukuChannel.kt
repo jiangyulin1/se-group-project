@@ -1,5 +1,7 @@
 package io.github.jiangyulin1.dsonandr.channel
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -15,6 +17,7 @@ import io.github.jiangyulin1.dsonandr.core.model.ShellResult
 import io.github.jiangyulin1.dsonandr.core.model.UiInputEvent
 import io.github.jiangyulin1.dsonandr.core.model.UiNodeTree
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import rikka.shizuku.Shizuku
@@ -112,7 +115,20 @@ class ShizukuChannel(
                 is UiInputEvent.Tap -> service.injectTap(event.x, event.y)
                 is UiInputEvent.Swipe -> service.injectSwipe(event.x1, event.y1, event.x2, event.y2, event.durationMs)
                 is UiInputEvent.Key -> service.injectKeyEvent(event.keyCode)
-                is UiInputEvent.TextViaClipboard -> service.injectTextViaClipboard(event.text)
+                is UiInputEvent.TextViaClipboard -> {
+                    val copied = withContext(Dispatchers.Main) {
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("ds_on_andr_input", event.text))
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (copied) {
+                        delay(120L)
+                        if (service.injectKeyEvent(279)) return@withContext true
+                    }
+                    service.injectTextViaClipboard(event.text)
+                }
             }
         }.getOrDefault(false)
     }
