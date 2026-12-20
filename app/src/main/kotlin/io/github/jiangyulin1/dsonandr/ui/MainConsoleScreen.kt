@@ -427,12 +427,14 @@ fun MainConsoleScreen(container: AppContainer) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Surface(
-                                color = Color(0xFFEEF3FF),
-                                shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier.size(64.dp),
+                                color = Color.White,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, Color(0xFFECEFF4)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.size(68.dp),
                             ) {
                                 Image(
-                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                    painter = painterResource(id = R.drawable.ic_brand_logo),
                                     contentDescription = "ds-on-andr",
                                     modifier = Modifier.fillMaxSize(),
                                 )
