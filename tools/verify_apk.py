@@ -22,10 +22,10 @@ def certificate_digest(apk, sdk):
                              capture_output=True, text=True)
     if checked.returncode != 0:
         raise ValueError("APK signature verification failed.")
-    # v3.1 reports SDK-range signers instead of numbered signers. Pin every
-    # reported range to the same certificate; key rotation needs a separate policy.
+    # Build Tools 37 uses scheme labels such as "V2 Signer:"; older tools use
+    # numbered/SDK-range labels. Pin every reported scheme/range to one certificate.
     output = checked.stdout + "\n" + (checked.stderr or "")
-    digests = re.findall(r"^Signer (?:#\d+(?: \(current signer\))?|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
+    digests = re.findall(r"^(?:Signer (?:#\d+(?: \(current signer\))?|\(minSdkVersion=[^\r\n]+\))|V[1-4](?:\.[0-9]+)? Signer(?: \(minSdkVersion=[^\r\n]+\))?:) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
                          output, re.MULTILINE)
     normalized = {digest.replace(":", "").lower() for digest in digests}
     if not re.search(r"^Number of signers: 1\s*$", output, re.MULTILINE) or len(normalized) != 1:

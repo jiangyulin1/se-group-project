@@ -20,6 +20,19 @@ class SignerOutputTest(unittest.TestCase):
             for minimum, maximum in [(33, 2147483647), (24, 32)]]
         self.assertEqual("b" * 64, self.parse("\n".join(lines)))
 
+    def test_build_tools_37_scheme_label(self):
+        self.assertEqual("c" * 64, self.parse("Number of signers: 1\nV2 Signer: certificate SHA-256 digest: " + "c" * 64))
+
+    def test_scheme_labels_with_same_certificate(self):
+        lines = ["Number of signers: 1"] + [
+            f"{scheme} Signer: certificate SHA-256 digest: " + "d" * 64 for scheme in ["V2", "V3", "V3.2"]]
+        self.assertEqual("d" * 64, self.parse("\n".join(lines)))
+
+    def test_different_scheme_certificates_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.parse("Number of signers: 1\nV2 Signer: certificate SHA-256 digest: " + "a" * 64 +
+                       "\nV3 Signer: certificate SHA-256 digest: " + "b" * 64)
+
     def test_different_range_certificates_are_rejected(self):
         with self.assertRaises(ValueError):
             self.parse("Number of signers: 1\nSigner (minSdkVersion=33, maxSdkVersion=99) certificate SHA-256 digest: " + "a" * 64 +
