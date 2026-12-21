@@ -18,19 +18,18 @@ def build_tool(sdk, name):
 
 
 def certificate_digest(apk, sdk):
-    checked = subprocess.run([str(build_tool(sdk, "apksigner")), "verify", "--verbose", "--print-certs", str(apk)],
+    checked = subprocess.run([str(build_tool(sdk, "apksigner")), "verify", "--verbose", "--print-certs", "true", str(apk)],
                              capture_output=True, text=True)
     if checked.returncode != 0:
         raise ValueError("APK signature verification failed.")
     # v3.1 reports SDK-range signers instead of numbered signers. Pin every
     # reported range to the same certificate; key rotation needs a separate policy.
+    output = checked.stdout + "\n" + (checked.stderr or "")
     digests = re.findall(r"^Signer (?:#\d+(?: \(current signer\))?|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest:[ \t]*([0-9a-fA-F:]+)[ \t]*$",
-                         checked.stdout, re.MULTILINE)
+                         output, re.MULTILINE)
     normalized = {digest.replace(":", "").lower() for digest in digests}
-    if not re.search(r"^Number of signers: 1\s*$", checked.stdout, re.MULTILINE) or len(normalized) != 1:
-        metadata = "\n".join(line for line in checked.stdout.splitlines()
-                             if line.startswith(("Signer ", "Number of signers:")))
-        raise ValueError("Exactly one expected APK signer is required. Public signer metadata:\n" + metadata)
+    if not re.search(r"^Number of signers: 1\s*$", output, re.MULTILINE) or len(normalized) != 1:
+        raise ValueError("Exactly one expected APK signer is required. Public verification output:\n" + output)
     digest = normalized.pop()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("APK certificate fingerprint is invalid.")

@@ -6,7 +6,7 @@
 
 `main`、`dev`、`feat/**`、`fix/**`、`codex/**`、`docs/**`、`release/**` 的推送，以及面向 main/dev 的 PR，执行以下检查：
 
-1. `:core:test`。
+1. `:core:test` 与 `python3 -m unittest discover -s tools -p 'test_*.py'`。
 2. `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`。
 3. 比较 KSP 导出结果与已提交的 Room schema；新版本结构必须一起归档，结构漂移会令 CI 失败。
 4. 核验未签名 Release APK 的包名、版本、非调试标记、ZIP 完整性和不超过 **25,000,000 字节**的体积。
@@ -28,6 +28,6 @@
 | Environment secret | `ANDROID_KEY_PASSWORD` | 该条目的密码 |
 | Environment variable | `ANDROID_RELEASE_CERT_SHA256` | 正式签名证书的 SHA-256 指纹，支持带冒号或连续 64 位十六进制 |
 
-手动运行时填写 `version_name` 和 `version_code`。工作流验证输入后将 keystore 解码到 runner 临时目录，通过环境变量交给 Gradle；构建后调用 `apksigner verify` 并核对预期证书，最后删除临时 keystore。缺少签名材料或证书不匹配时失败，不回退到 Debug 证书作为正式签名。
+手动运行时填写 `version_name` 和 `version_code`。工作流验证输入后将 keystore 解码到 runner 临时目录，通过环境变量交给 Gradle；构建后调用 `apksigner verify` 并核对预期证书，最后删除临时 keystore。当前仅接受所有 SDK 范围均使用同一固定证书的单签名包；证书轮换需另行设计和核准。缺少签名材料或证书不匹配时失败，不回退到 Debug 证书作为正式签名。
 
 本次修复只准备和验证构建流程。正式签名材料、环境保护设置、实际正式签名包和手机安装验收，由团队后续提供和执行；当前未对这些外部步骤作完成声明。
