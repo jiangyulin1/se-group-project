@@ -10,7 +10,7 @@
 2. `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`。
 3. 比较 KSP 导出结果与已提交的 Room schema；新版本结构必须一起归档，结构漂移会令 CI 失败。
 4. 核验未签名 Release APK 的包名、版本、非调试标记、ZIP 完整性和不超过 **25,000,000 字节**的体积。
-5. 在临时目录使用公开的 Android Debug 测试证书签署 Release 副本，验证正确证书通过、错误证书被拒绝，测试副本随后删除。
+5. 在临时目录通过 JDK keytool 生成一次性测试证书并签署 Release 副本，验证正确证书通过、错误证书被拒绝，测试副本和测试私钥随后删除。
 
 归档产物包括测试 XML/HTML、数据库 schema、Debug APK 和**未签名** Release APK。临时签名测试不产生正式发行包，不上传测试签名副本或 keystore。
 

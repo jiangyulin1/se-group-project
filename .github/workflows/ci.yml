@@ -57,7 +57,7 @@ jobs:
         run: python3 tools/verify_database_schemas.py
       - name: Verify unsigned Release size, identity and version
         run: python3 tools/verify_apk.py --apk app/build/outputs/apk/release/app-release-unsigned.apk --sdk "$ANDROID_HOME" --version-name 1.0.3-dev --version-code 10300
-      - name: Exercise signing verification with the disposable Debug certificate
+      - name: Exercise signing verification with a disposable test certificate
         run: python3 tools/verify_signing_pipeline.py --sdk "$ANDROID_HOME"
       - name: Upload database schemas and test reports
         if: always()
