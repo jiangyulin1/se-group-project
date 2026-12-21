@@ -38,7 +38,7 @@ PrivilegedChannel/AIDL 新增 resolvePathJson、inspectPathJson、writeFileWithB
 - 中间完整回归 [50641674036](https://github.com/jiangyulin1/se-group-project/actions/runs/50641674036)：core 51 + app 24，共 75 项，0 failure/error/skipped。该结果只代表当时提交。
 - [22338e2 回归](https://github.com/jiangyulin1/se-group-project/actions/runs/50644884311) 的 JUnit XML 已复核：core 52 + app 26，共 78 项，0 failure/error/skipped；另 6 项脚本单测通过。schema、Debug/Release 构建和未签名包检查通过；该次流水线在签名输出解析处失败，不记完整 CI 通过。
 - 最终分支的完整结果以 [PR #32 Checks](https://github.com/jiangyulin1/se-group-project/pull/32/checks) 的对应提交为准；必须核对构建/schema/包体/签名各步骤及 core 两个 job 全部通过，不能仅凭上述 JUnit 数量判断流水线成功。正式发行证书尚未由团队配置，CI 的临时签名测试不等同于正式发行。
-- 本机执行 Python 校验脚本单测 6 项通过，工作流 YAML/Python 语法和 git diff --check 已检查；本机缺少可用 JDK，Gradle 构建采用 GitHub Actions 证据。
+- 本机执行 Python 校验脚本单测 9 项通过，工作流 YAML/Python 语法和 git diff --check 已检查；本机缺少可用 JDK，Gradle 构建采用 GitHub Actions 证据。
 
 ## 文档与合并
 
