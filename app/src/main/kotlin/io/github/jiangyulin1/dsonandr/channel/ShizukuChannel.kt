@@ -84,7 +84,10 @@ class ShizukuChannel(
         )
     }
 
-    /** 利用已获 Shizuku UID 2000 权限为本应用执行系统保活自举豁免。 */
+    /**
+     * 利用已获 Shizuku UID 2000 权限为本应用执行系统保活自举豁免。
+     * 同时放行 SYSTEM_ALERT_WINDOW，供四态悬浮接管条在模拟点击期间显示暂停、接管与停止入口。
+     */
     suspend fun bootstrapKeepAlive(): ShellResult {
         val pkg = context.packageName
         val cmd = "dumpsys deviceidle whitelist +$pkg && cmd appops set $pkg RUN_IN_BACKGROUND allow && cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow && cmd appops set $pkg SYSTEM_ALERT_WINDOW allow"
