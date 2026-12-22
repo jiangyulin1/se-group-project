@@ -101,6 +101,7 @@ interface SafetyGate {
         invocation: ToolInvocation,
         context: GateEvaluationContext,
         beforeStateJson: String = "{}",
+        rollbackActionJson: String? = null,
     ): GateDecision
 
     suspend fun markSnapshotOutcome(snapshotId: String?, status: AuditStatus, afterStateJson: String? = null)
@@ -120,6 +121,7 @@ class DefaultSafetyGate(
         invocation: ToolInvocation,
         context: GateEvaluationContext,
         beforeStateJson: String,
+        rollbackActionJson: String?,
     ): GateDecision {
         val target = invocation.targetEntity ?: tool.extractTargetEntity(invocation.arguments)
         val checkPackageBlacklist = tool.riskLevel != RiskLevel.LOW || tool.name == "ui_launch_app"
@@ -160,7 +162,7 @@ class DefaultSafetyGate(
                 targetEntity = target ?: "-",
                 riskLevel = tool.riskLevel,
                 beforeStateJson = beforeStateJson,
-                rollbackActionJson = null,
+                rollbackActionJson = rollbackActionJson,
                 status = AuditStatus.PENDING,
                 createdAt = clock(),
             ),

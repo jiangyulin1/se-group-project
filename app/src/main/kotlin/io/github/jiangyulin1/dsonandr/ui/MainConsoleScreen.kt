@@ -963,7 +963,7 @@ private fun PlainApprovalCard(
         append(rawTarget.ifBlank { "当前手机环境" })
         append(" 执行「$friendlyAction」操作。")
         if (rawTool == "file_patch_apply") {
-            append("修改前会自动保留原文件 .bak 备份，随时可在设置中一键撤销。")
+            append("修改前会自动保留独立备份，随时可在设置中一键撤销。")
         } else {
             append("操作记录会自动留存。")
         }

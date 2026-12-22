@@ -120,6 +120,7 @@ class PromptInjectionTest {
         val safeRuntime = AgentRuntimeCoordinator(
             CoordinatorAgent(safeLlm, assembler, registry, SkillLoader(), gateway),
             channel,
+            parentScope = this,
         )
         val s1 = safeRuntime.createSession("防注入读取")
         safeRuntime.foregroundSessionId = s1
@@ -145,6 +146,7 @@ class PromptInjectionTest {
         val hijackedRuntime = AgentRuntimeCoordinator(
             CoordinatorAgent(hijackedLlm, assembler, registry, SkillLoader(), gateway),
             channel,
+            parentScope = this,
         )
         val blockedEventDeferred = CompletableDeferred<AgentEvent.ToolFinished>()
         val collectJob = launch(start = CoroutineStart.UNDISPATCHED) {

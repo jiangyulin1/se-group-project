@@ -19,6 +19,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run core tests
         run: ./gradlew :core:test
+      - name: Upload core test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-reports
+          path: |
+            core/build/test-results/test/
+            core/build/reports/tests/test/
 
   android-build:
     name: Android Debug APK Build
@@ -44,6 +52,7 @@ jobs:
           path: |
             app/schemas/
             app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:

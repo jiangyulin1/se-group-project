@@ -24,6 +24,7 @@ import io.github.jiangyulin1.dsonandr.core.safety.DeviceResourceArbitrator
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.core.tools.ToolSchema
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -65,7 +66,7 @@ class CoordinatorAgentTest {
             ProbeConnectionResult(true, 200, 12L, true, "OK")
     }
 
-    private fun newRuntime(
+    private fun CoroutineScope.newRuntime(
         llm: LlmClient,
         channel: MockShizukuChannel,
     ): Pair<AgentRuntimeCoordinator, SkillLoader> {
@@ -79,7 +80,7 @@ class CoordinatorAgentTest {
         val safetyGate = DefaultSafetyGate()
         val gateway = ToolExecutionGateway(registry, channel, safetyGate, arbitrator, assembler)
         val coordinator = CoordinatorAgent(llm, assembler, registry, loader, gateway)
-        return AgentRuntimeCoordinator(coordinator, channel) to loader
+        return AgentRuntimeCoordinator(coordinator, channel, parentScope = this) to loader
     }
 
     @Test

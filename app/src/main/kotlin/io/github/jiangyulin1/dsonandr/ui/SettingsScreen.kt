@@ -337,26 +337,13 @@ fun SettingsScreen(
                                         color = Color(0xFF6B7280),
                                     )
                                 }
-                                if (item.status == AuditStatus.APPLIED.name && item.toolName == "file_patch_apply") {
+                                if (item.status == AuditStatus.APPLIED.name && item.rollbackActionJson != null) {
                                     TextButton(
                                         onClick = {
                                             scope.launch {
-                                                val target = item.targetEntity
-                                                val cmd = "if [ -f '${target}.bak' ]; then cp '${target}.bak' '$target'; fi"
-                                                val res = container.privilegedChannel.execCommandJson(cmd, 8_000L)
-                                                if (res.ok) {
-                                                    withContext(Dispatchers.IO) {
-                                                        container.persistence.auditSnapshotDao.updateStatus(
-                                                            item.id,
-                                                            AuditStatus.ROLLED_BACK.name,
-                                                            null,
-                                                        )
-                                                    }
-                                                    auditFeedback = "已从 .bak 恢复 $target"
-                                                    reloadAudits()
-                                                } else {
-                                                    auditFeedback = "恢复失败：${res.stderr}"
-                                                }
+                                                val result = container.auditRecovery.rollback(item.id)
+                                                auditFeedback = result.message
+                                                reloadAudits()
                                             }
                                         },
                                     ) { Text("撤销", fontSize = 12.sp, color = Color(0xFF4D6BFE)) }

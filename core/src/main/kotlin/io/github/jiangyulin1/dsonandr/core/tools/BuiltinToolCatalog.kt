@@ -142,6 +142,7 @@ object BuiltinToolCatalog {
     private fun filePatchApplyTool() = object : AgentTool {
         override val name = "file_patch_apply"
         override val riskLevel = RiskLevel.HIGH
+        override val lockKind = ResourceLockKind.PACKAGE_WRITE
         override val schema = ToolSchema(
             name = name,
             description = "写回修改后的配置文件内容，执行前自动创建 .bak 备份并需 Diff 确认",
@@ -155,7 +156,8 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val path = args.str("path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 path")
             val content = args.str("new_content") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 new_content")
-            val res = channel.writeFileWithBackupJson(path, content, "$path.bak")
+            val backupPath = args.str("_backup_path") ?: "$path.bak"
+            val res = channel.writeFileWithBackupJson(path, content, backupPath)
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
