@@ -48,13 +48,16 @@ object WelcomeCardDefaults {
         WelcomeCardSpec(
             id = "daily_writing",
             title = "帮我润色一段简洁的本周工作总结",
-            subtitle = "日常写作、翻译、问答随时可用",
+            subtitle = "日常写作、翻译、总结、问答随时可用",
             prompt = "你好，请先问我本周完成了哪些事情，然后帮我润色成一段简洁清晰的周报总结。",
         ),
     )
 }
 
-/** 消费级极简纯展示欢迎卡片组件 */
+/**
+ * 展示 [spec] 的标题和副标题，两行各自超长时显示省略号。
+ * 点击时将完整配置交给 [onClick]，由调用方发送提示词及关联的技能和设备引用。
+ */
 @Composable
 fun WelcomePromptCard(
     spec: WelcomeCardSpec,
