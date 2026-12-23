@@ -6,8 +6,8 @@
 **指导教师**：周小林  
 **小组成员**：`jiangyulin1`（组长）、`Wa1Wai`、`mengchuya111`、`Carmi-mi`、`pipi-shilaimu`（提交前补填真实姓名与学号）  
 **源码仓库**：https://github.com/jiangyulin1/se-group-project  
-**归档版本**：`v1.0.2`  
-**完成日期**：2026 年 12 月 20 日
+**归档版本**：`v1.1.0`  
+**完成日期**：2026 年 12 月 23 日
 
 ---
 
@@ -62,7 +62,7 @@
 
 ### 3.2 团队分工与配置管理规范
 
-团队由 5 名成员组成，配置管理采用以 `main` 为稳定发版主干、`dev` 为日常集成分支、`feat/*`/`fix/*`/`docs/*` 为短周期特性分支的协作模型。所有变更均通过 Pull Request 评审与持续集成校验后合并，项目历经多轮迭代依次完成 `v0.9.0` 至 `v1.0.2` 四个里程碑标签归档。
+团队由 5 名成员组成，配置管理采用以 `main` 为稳定发版主干、`dev` 为日常集成分支、`feat/*`/`fix/*`/`docs/*` 为短周期特性分支的协作模型。所有变更均通过 Pull Request 评审与持续集成校验后合并，项目历经多轮迭代依次完成 `v0.9.0` 至 `v1.1.0` 五个里程碑标签归档（累计 36 个 PR 全闭环合入）。
 
 表 3-1 给出《团队贡献量百分比表》。表中的智能体模块占比指代系统架构中智能体业务子模块在总开发量中所占比例，全组合计 20%，其余 80% 分布于底层通道、前端交互、持久化、安全控制与测试文档等基础工程模块。
 
@@ -118,149 +118,15 @@
 
 ![图 5-1 系统用例图](uml/01_系统用例图.png)
 
-```mermaid
-flowchart LR
-    User(["普通手机用户"])
-    Shizuku(["Shizuku 守护服务 (UID 2000)"])
-    LLM(["OpenAI 兼容大模型 API"])
-
-    subgraph System["ds-on-andr 端侧智能助手系统"]
-        UC1["UC1 日常自然语言对话与历史恢复"]
-        UC2["UC2 模型通道配置与加密密钥管理"]
-        UC3["UC3 @应用/@目录 引用与 /技能加载"]
-        UC4["UC4 存储空间体检与安全清理"]
-        UC5["UC5 应用权限与 AppOps 审计治理"]
-        UC6["UC6 配置文件 Diff 改写与 .bak 一键撤销"]
-        UC7["UC7 纯 Shizuku 模拟点击与四态悬浮接管"]
-        UC8["UC8 三级安全门禁审批与一键完全授权"]
-    end
-
-    User --> UC1
-    User --> UC2
-    User --> UC3
-    User --> UC4
-    User --> UC5
-    User --> UC6
-    User --> UC7
-    User --> UC8
-
-    UC1 --> LLM
-    UC4 --> Shizuku
-    UC5 --> Shizuku
-    UC6 --> Shizuku
-    UC7 --> Shizuku
-    UC4 -.->|"<<include>>"| UC8
-    UC5 -.->|"<<include>>"| UC8
-    UC6 -.->|"<<include>>"| UC8
-    UC7 -.->|"<<include>>"| UC8
-```
-
 ### 5.2 核心领域类图
 
 图 5-2 展示核心模块内部的面向对象类关系：多会话调度中心驱动主控协调智能体与领域子智能体协作，所有工具调用统一经执行网关进入安全门禁与资源仲裁器，再通过特权通道抽象接口对接真实系统守护进程或离线测试替身。
 
 ![图 5-2 核心领域类图](uml/02_核心领域类图.png)
 
-```mermaid
-classDiagram
-    class AgentRuntimeCoordinator {
-        +StateFlow~List~SessionSummary~~ sessionSummaries
-        +SharedFlow~AgentEvent~ events
-        +createSession(title) String
-        +submitPrompt(...) Job
-        +resolveApproval(id, decision) Boolean
-        +emergencyStopAllUiTasks()
-    }
-    class CoordinatorAgent {
-        +runTurn(...) String
-    }
-    class SubAgent {
-        +SubAgentRole role
-        +execute(goal, context) SubAgentResult
-    }
-    class ContextAssembler {
-        +assemble(...) AssembledContext
-        +truncateToolOutput(raw, limit) Pair
-    }
-    class ToolExecutionGateway {
-        +execute(...) ToolResult
-    }
-    class SafetyGate {
-        <<interface>>
-        +evaluate(tool, invocation, ctx) GateDecision
-    }
-    class DefaultSafetyGate {
-        -BlacklistPolicy policy
-        -fullAutoAuthorizeProvider
-    }
-    class DeviceResourceArbitrator {
-        +StateFlow~Boolean~ uiPaused
-        +pauseUi()
-        +resumeUi()
-        +withResourceLock(kind, target, block)
-    }
-    class PrivilegedChannel {
-        <<interface>>
-        +status() ChannelStatus
-        +execCommandJson(cmd) ShellResult
-        +dumpUiTreeJson() UiNodeTree
-        +injectInput(event) Boolean
-    }
-    class ShizukuChannel {
-        +requestPermission() Boolean
-        +bootstrapKeepAlive() ShellResult
-    }
-    class MockShizukuChannel {
-        +recordedCommands List~String~
-    }
-
-    AgentRuntimeCoordinator --> CoordinatorAgent
-    CoordinatorAgent --> ContextAssembler
-    CoordinatorAgent --> SubAgent
-    CoordinatorAgent --> ToolExecutionGateway
-    ToolExecutionGateway --> SafetyGate
-    ToolExecutionGateway --> DeviceResourceArbitrator
-    ToolExecutionGateway --> PrivilegedChannel
-    SafetyGate <|.. DefaultSafetyGate
-    PrivilegedChannel <|.. ShizukuChannel
-    PrivilegedChannel <|.. MockShizukuChannel
-```
-
 ### 5.3 核心业务顺序图
 
 图 5-3 描摹一条典型系统改写或界面点击指令在用户界面、智能体运行时、安全门禁、资源仲裁、守护进程与本地数据库之间的完整交互时序，体现默认弹窗确认与完全授权放行的条件分支，以及审计快照和悬浮控制条的协作闭环。
-
-```mermaid
-sequenceDiagram
-    actor User as 手机用户
-    participant UI as MainConsoleScreen / UiAutomationOverlay
-    participant RT as AgentRuntimeCoordinator
-    participant Agent as CoordinatorAgent & SubAgent
-    participant Gate as DefaultSafetyGate & Arbitrator
-    participant Shizuku as ShizukuChannel (UID 2000)
-    participant DB as Room (SQLite)
-
-    User->>UI: 发起中文指令（如修改配置或界面操作）
-    UI->>RT: submitPrompt(sessionId, prompt, mentions)
-    RT->>Agent: ContextAssembler 组装四层上下文 + 检索缓存
-    Agent->>Gate: 请求执行工具（如 file_patch_apply / ui_tap）
-    Gate->>DB: 写入 PENDING 审计快照
-    alt 默认逐次确认模式
-        Gate-->>UI: ApprovalRequested（白话确认卡 + 可折叠技术详情）
-        User->>UI: 点击「确认执行」
-        UI->>RT: resolveApproval(ALLOW_ONCE)
-    else 已开启一键完全授权且未命中硬黑名单
-        Gate-->>Agent: AllowWithSnapshot（免弹窗自动放行）
-    end
-    Gate->>Shizuku: 获取资源互斥锁（检查 uiPaused 门闩）并下发特权指令
-    opt 属于 ui_* 模拟点击工具
-        UI->>User: 顶部浮现四态悬浮控制条（支持原地暂停/接管/停止）
-    end
-    Shizuku-->>Agent: 返回结构化结果（配置改写自动生成 .bak 备份）
-    Gate->>DB: 更新快照状态为 APPLIED
-    Agent-->>UI: 流式推送通俗中文结论并折叠执行胶囊
-    UI->>DB: 持久化会话与聊天消息
-```
 
 ![图 5-3 多智能体安全执行顺序图](uml/03_多智能体安全执行顺序图.png)
 
@@ -281,61 +147,6 @@ sequenceDiagram
 端侧本地数据持久化采用嵌入式关系型数据库 SQLite 配合 Jetpack Room 持久化库实现，数据库版本已平滑迁移至 Schema v3（含 v1→v2→v3 增量迁移脚本与 KSP Schema 一致性校验）[4]。全库共设计 8 张核心物理表，用于支撑会话历史恢复、操作审计回滚、并发审批留痕、模型配置、技能管理、决策缓存及安全策略配置持久化；敏感的模型 API 密钥则不入关系表，而交由 `EncryptedKeyStore` 按配置文件编号隔离加密存储。图 6-1 为概念模型 E-R 图。
 
 ![图 6-1 数据库概念 E-R 模型图](uml/07_数据库E-R模型图.png)
-
-```mermaid
-erDiagram
-    SESSIONS ||--o{ CHAT_MESSAGES : "contains"
-    SESSIONS ||--o{ APPROVAL_RECORDS : "tracks"
-    SESSIONS ||--o{ AUDIT_SNAPSHOTS : "records"
-    SESSIONS {
-        TEXT id PK
-        TEXT title
-        TEXT state
-        INTEGER updatedAt
-    }
-    CHAT_MESSAGES {
-        TEXT id PK
-        TEXT sessionId FK
-        TEXT role
-        TEXT content
-        INTEGER createdAt
-    }
-    AUDIT_SNAPSHOTS {
-        TEXT id PK
-        TEXT sessionId
-        TEXT toolName
-        TEXT targetEntity
-        TEXT riskLevel
-        TEXT status
-        INTEGER createdAt
-    }
-    APPROVAL_RECORDS {
-        TEXT approvalId PK
-        TEXT sessionId FK
-        TEXT riskLevel
-        TEXT decision
-        INTEGER createdAt
-    }
-    MODEL_PROFILES {
-        TEXT id PK
-        TEXT presetId
-        TEXT baseUrl
-        TEXT modelId
-        INTEGER isActive
-    }
-    SKILLS {
-        TEXT id PK
-        TEXT slashCmd
-        TEXT title
-        INTEGER enabled
-    }
-    TOOL_DECISION_CACHE {
-        TEXT cacheKey PK
-        TEXT intentHash
-        INTEGER hitCount
-        INTEGER expiresAt
-    }
-```
 
 ### 6.2 物理表职责与索引摘要
 
@@ -379,7 +190,7 @@ erDiagram
 
 ## 第 8 章 界面设计与实现
 
-界面设计遵循“消费级手机 AI 助手优先，系统能力隐性收敛”原则，采用浅白底色与品牌蓝配色方案，并完整适配 Android 16 全面屏边缘状态栏、导航栏与输入法安全区 [4]。定稿导出前，本节应补插 Xiaomi 15 真机主界面、白话确认卡、设置页及悬浮控制条的实拍截图。
+界面设计遵循“消费级手机 AI 助手优先，系统能力隐性收敛”原则，采用浅白底色与品牌蓝配色方案，并完整适配 Android 16 全面屏边缘状态栏、导航栏与输入法安全区 [4]。真机界面交互与效果详见配套 3 分钟实机演示视频及 `docs/02-产品功能与界面设计.md`。
 
 ### 8.1 极简主界面与阅读体验
 
@@ -426,9 +237,9 @@ erDiagram
 
 ### 11.1 白盒、黑盒与智能体自动化单元测试
 
-依托核心模块面向接口的设计，团队构建了覆盖 7 个测试类共 **22 项 JVM 自动化单元测试**。在 `v1.0.2` 最终代码基线下使用 Zulu JDK 22 执行连续 5 轮完整测试压测，累计 **110/110 次全部通过**（0 失败、0 错误、0 跳过），各专项测试覆盖维度如下（正式 PDF 导出前将补附终端实跑通过截图）：
+依托核心模块面向接口的设计，团队构建了覆盖 7 个核心测试类共 **22 项 JVM 自动化单元测试**（另含 `:app` 侧 7 个 Room 数据层与安全存储测试类）。在 `v1.1.0` 最终代码基线下使用 Zulu JDK 22 执行连续 5 轮核心测试压测，累计 **110/110 次全部通过**（0 失败、0 错误、0 跳过），并同步通过 Room v3 八表 Schema 一致性校验，各专项测试覆盖维度如下：
 
-1. **白盒控制流验证（`SafetyGateContractTest`）**：覆盖安全门禁判定函数的全部 7 条独立基本路径（环形复杂度 $V(G)=7$），并验证开启「一键完全授权」后“常规写入自动放行留快照、系统黑名单与敏感界面仍强制拦截”的边界契约。
+1. **白盒控制流验证（`SafetyGateContractTest`）**：覆盖安全门禁判定函数的全部 7 条独立基本路径（环形复杂度 `V(G) = 7`），并验证开启「一键完全授权」后“常规写入自动放行留快照、系统黑名单与敏感界面仍强制拦截”的边界契约。
 2. **黑盒等价类与契约验证（`BlackboxContractTest`、`ContextAssemblerTest`）**：覆盖 19 项工具目录完整性、路径穿越及受保护分区黑名单、2048 字节命令上限与缺参错误码、25 轮历史对话滑动窗口裁剪，以及超长日志头尾确定性截断。
 3. **智能体并发、缓存与防注入专项验证**：通过 `CoordinatorAgentTest` 验证多子智能体并行派生与后台审批挂起恢复；通过 `ArbitratorConcurrencyTest` 验证多会话争抢物理屏幕锁的严格串行化与异常解锁；通过 `DecisionCacheTest` 验证只读决策缓存命中递增与过期淘汰；通过 `PromptInjectionTest` 验证在模拟控件树植入恶意删除指令时模型忽略注入内容、且即便模拟劫持发起删除请求仍被安全门禁与用户拒绝拦截，同时验证密码节点掩码与敏感界面交还逻辑。
 
@@ -455,7 +266,7 @@ erDiagram
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-同时，仓库在持续集成工作流中配置了自动化检验与构建任务：每次提交代码或发起合并请求时，云端环境自动运行核心单元测试并打包上传 Debug 安装包制品，使团队成员及验收方无需本地配置复杂 Android SDK 即可获取最新可运行版本。当前里程碑已同步归档至稳定标签 `v1.0.2`。
+同时，仓库在持续集成工作流中配置了自动化检验与构建任务：每次提交代码或发起合并请求时，云端环境自动运行核心单元测试、Room v3 Schema 校验并打包上传 Debug 安装包制品，使团队成员及验收方无需本地配置复杂 Android SDK 即可获取最新可运行版本。当前里程碑已同步归档至稳定标签 `v1.1.0`。
 
 ---
 
