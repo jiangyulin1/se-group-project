@@ -331,14 +331,19 @@ fun MainConsoleScreen(container: AppContainer) {
                                             )
                                         }
                                         if (drawerSessions.size > 1) {
-                                            Text(
-                                                text = "×",
-                                                fontSize = 15.sp,
-                                                color = Color(0xFF9CA3AF),
+                                            Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .clickable { consoleState.deleteSession(sid) }
-                                                    .padding(horizontal = 4.dp),
-                                            )
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { consoleState.deleteSession(sid) },
+                                            ) {
+                                                Text(
+                                                    text = "×",
+                                                    fontSize = 16.sp,
+                                                    color = Color(0xFF9CA3AF),
+                                                )
+                                            }
                                         }
                                     }
                                 }
