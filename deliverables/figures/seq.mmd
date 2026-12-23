@@ -1,0 +1,20 @@
+sequenceDiagram
+participant U as 用户与界面
+participant C as 主控智能体
+participant A as 领域子智能体
+participant G as 工具网关
+participant M as 设备通道
+U->>C: 提交目录和权限巡检
+par 存储检查
+C->>A: 委派下载目录检查
+A->>G: file_list
+G->>M: 校验并读取目录
+M-->>A: 经网关返回条目
+and 权限检查
+C->>A: 委派应用权限检查
+A->>G: app_perm_inspect
+G->>M: 校验并查询权限
+M-->>A: 经网关返回权限
+end
+A-->>C: 分别返回状态、摘要与耗时
+C-->>U: 汇总两项结果，显示未完成项

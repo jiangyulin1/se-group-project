@@ -1,0 +1,16 @@
+erDiagram
+direction TB
+sessions ||--o{ chat_messages : "级联"
+sessions ||--o{ approval_records : "级联"
+sessions ||..o{ audit_snapshots : "逻辑关联"
+sessions { TEXT id PK }
+chat_messages { TEXT id PK
+TEXT sessionId FK }
+approval_records { TEXT approvalId PK
+TEXT sessionId FK }
+audit_snapshots { TEXT id PK
+TEXT sessionId }
+skills { TEXT id PK }
+model_profiles { TEXT id PK }
+app_settings { TEXT key PK }
+tool_decision_cache { TEXT cacheKey PK }
