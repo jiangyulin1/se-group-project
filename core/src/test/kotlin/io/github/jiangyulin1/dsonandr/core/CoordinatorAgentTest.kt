@@ -196,4 +196,32 @@ class CoordinatorAgentTest {
         runtime.emergencyStopAllUiTasks()
         assertEquals(1, channel.abortedCount)
     }
+
+    @Test
+    fun `getOrCreateEmptySession keeps at most one blank draft and deletion never multiplies drafts`() = runTest {
+        val channel = MockShizukuChannel()
+        val llm = ScriptedLlmClient { _, _ -> LlmMessage(role = "assistant", content = "已收到") }
+        val (runtime, _) = newRuntime(llm, channel)
+
+        val draft1 = runtime.getOrCreateEmptySession("新对话")
+        val draft2 = runtime.getOrCreateEmptySession("新对话")
+        val draft3 = runtime.getOrCreateEmptySession("新对话")
+        assertEquals(draft1, draft2)
+        assertEquals(draft1, draft3)
+        assertTrue(runtime.isSessionEmpty(draft1))
+        assertEquals(1, runtime.sessionSummaries.value.size)
+
+        // Once the draft has real content, a single new draft can be created and reused.
+        runtime.submitPrompt(draft1, "你好", profile, "k", prerequisite).join()
+        assertFalse(runtime.isSessionEmpty(draft1))
+
+        val nextDraft = runtime.getOrCreateEmptySession("新对话")
+        assertTrue(nextDraft != draft1)
+        assertEquals(nextDraft, runtime.getOrCreateEmptySession("新对话"))
+        assertEquals(2, runtime.sessionSummaries.value.size)
+
+        // Deleting the draft leaves only the real conversation with no duplicate drafts spawned.
+        runtime.deleteSession(nextDraft)
+        assertEquals(listOf(draft1), runtime.sessionSummaries.value.map { it.sessionId })
+    }
 }

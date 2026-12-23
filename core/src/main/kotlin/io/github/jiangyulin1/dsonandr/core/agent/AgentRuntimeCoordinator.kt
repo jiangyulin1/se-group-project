@@ -101,6 +101,30 @@ class AgentRuntimeCoordinator(
         return id
     }
 
+    /** Returns true when the session has no messages, no active turn, and no streamed output yet. */
+    fun isSessionEmpty(sessionId: String): Boolean {
+        val slot = sessions[sessionId] ?: return false
+        return slot.history.isEmpty() &&
+            runningJobs[sessionId] == null &&
+            slot.assistantId == null &&
+            slot.assistantText.isEmpty() &&
+            slot.state == SessionState.IDLE
+    }
+
+    /** Reuses an existing empty idle session so at most one blank draft session exists at a time. */
+    @Synchronized
+    fun getOrCreateEmptySession(title: String = "新对话"): String {
+        val existing = sessions.values
+            .filter { isSessionEmpty(it.id) }
+            .maxByOrNull { it.updatedAt }
+        if (existing != null) {
+            existing.updatedAt = System.currentTimeMillis()
+            publishSummaries()
+            return existing.id
+        }
+        return createSession(title)
+    }
+
     suspend fun history(sessionId: String): List<ChatMessage> {
         awaitRestored()
         val slot = sessions[sessionId] ?: return emptyList()

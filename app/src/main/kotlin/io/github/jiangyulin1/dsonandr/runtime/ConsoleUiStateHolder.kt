@@ -69,6 +69,7 @@ class ConsoleUiStateHolder(
     val pendingApprovals = mutableStateMapOf<String, GateDecision.ConfirmRequired>()
     var persistenceFeedback by mutableStateOf("")
     private val uiStepCounts = mutableMapOf<String, Int>()
+    private val deletingSessionIds = mutableSetOf<String>()
     private var appForeground = false
 
     init {
@@ -251,14 +252,30 @@ class ConsoleUiStateHolder(
         }
     }
 
+    fun isSessionEmpty(sessionId: String): Boolean {
+        if (!sessionMessages[sessionId].isNullOrEmpty()) return false
+        if (!sessionStreamingText[sessionId].isNullOrEmpty()) return false
+        if (sessionRunning[sessionId] == true) return false
+        if (persistedSessions.any { it.sessionId == sessionId }) return false
+        return runtimeCoordinator.isSessionEmpty(sessionId)
+    }
+
     fun createAndSelectSession(title: String = "新对话"): String {
-        val id = runtimeCoordinator.createSession(title)
+        if (isSessionEmpty(activeSessionId)) {
+            sessionTitles[activeSessionId] = title
+            return activeSessionId
+        }
+        val existingEmpty = runtimeCoordinator.sessionSummaries.value
+            .firstOrNull { isSessionEmpty(it.sessionId) }
+            ?.sessionId
+        val id = existingEmpty ?: runtimeCoordinator.getOrCreateEmptySession(title)
         sessionTitles[id] = title
         selectSession(id)
         return id
     }
 
     fun deleteSession(sessionId: String) {
+        if (!deletingSessionIds.add(sessionId)) return
         runtimeCoordinator.cancelSession(sessionId)
         scope.launch {
             try {
@@ -267,13 +284,24 @@ class ConsoleUiStateHolder(
                 sessionTraces.remove(sessionId)
                 sessionToolLogs.remove(sessionId)
                 sessionStreamingText.remove(sessionId)
+                sessionRunning.remove(sessionId)
                 sessionTitles.remove(sessionId)
                 persistedSessions.removeAll { it.sessionId == sessionId }
                 if (activeSessionId == sessionId) {
-                    val next = persistedSessions.firstOrNull()?.sessionId ?: createAndSelectSession("新对话")
-                    selectSession(next)
+                    val remaining = runtimeCoordinator.sessionSummaries.value
+                        .firstOrNull { it.sessionId != sessionId }?.sessionId
+                        ?: persistedSessions.firstOrNull { it.sessionId != sessionId }?.sessionId
+                    if (remaining != null) {
+                        selectSession(remaining)
+                    } else {
+                        createAndSelectSession("新对话")
+                    }
                 }
-            } catch (_: Exception) { persistenceFeedback = "删除未成功，已保留原会话记录" }
+            } catch (_: Exception) {
+                persistenceFeedback = "删除未成功，已保留原会话记录"
+            } finally {
+                deletingSessionIds.remove(sessionId)
+            }
         }
     }
 
