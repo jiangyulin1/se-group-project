@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import io.github.jiangyulin1.dsonandr.core.model.ChannelState
 import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
 import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
+import io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint
+import androidx.compose.runtime.collectAsState
 import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
 import io.github.jiangyulin1.dsonandr.runtime.AppContainer
 import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
@@ -132,6 +134,7 @@ fun ShizukuConfigModal(
 /** 配置窗 B：模型 API 通道、Skill 技能开关与安全策略 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+@Deprecated("模型、安全策略和技能管理已统一到 SettingsScreen")
 fun ModelSafetyConfigModal(
     container: AppContainer,
     currentProfile: ModelProfile,
@@ -144,10 +147,10 @@ fun ModelSafetyConfigModal(
     var presetId by remember { mutableStateOf(currentProfile.presetId) }
     var baseUrl by remember { mutableStateOf(currentProfile.baseUrl) }
     var modelId by remember { mutableStateOf(currentProfile.modelId) }
-    var apiKey by remember { mutableStateOf(currentApiKey) }
+    var apiKey by remember(currentProfile.id,currentProfile.baseUrl,currentApiKey) { mutableStateOf(currentApiKey) }
     var testResult by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
-    var readOnlyAutoAllow by remember { mutableStateOf(true) }
+    val safety by container.safetySettings.state.collectAsState()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -163,6 +166,7 @@ fun ModelSafetyConfigModal(
                         FilterChip(
                             selected = presetId == preset.id,
                             onClick = {
+                                apiKey=ModelEndpoint.retainedKey(apiKey,baseUrl,preset.defaultBaseUrl)
                                 presetId = preset.id
                                 baseUrl = preset.defaultBaseUrl
                                 modelId = preset.defaultModelId
@@ -174,7 +178,7 @@ fun ModelSafetyConfigModal(
 
                 OutlinedTextField(
                     value = baseUrl,
-                    onValueChange = { baseUrl = it },
+                    onValueChange = { apiKey=ModelEndpoint.retainedKey(apiKey,baseUrl,it); baseUrl = it },
                     label = { Text("Base URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -234,7 +238,10 @@ fun ModelSafetyConfigModal(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("只读探针自动放行", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = readOnlyAutoAllow, onCheckedChange = { readOnlyAutoAllow = it })
+                    Switch(checked = safety.autoAllowReadOnly, onCheckedChange = { enabled -> scope.launch {
+                        try { container.safetySettings.update { it.copy(autoAllowReadOnly=enabled) } }
+                        catch (_: Exception) { testResult="安全策略保存失败" }
+                    } })
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(

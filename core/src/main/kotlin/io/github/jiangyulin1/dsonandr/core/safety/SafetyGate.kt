@@ -114,6 +114,7 @@ class DefaultSafetyGate(
     private val snapshotStore: AuditSnapshotStore = InMemoryAuditSnapshotStore(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val fullAutoAuthorizeProvider: () -> Boolean = { false },
+    private val configurationProvider: suspend () -> SafetyConfiguration = { SafetyConfiguration() },
 ) : SafetyGate {
 
     override suspend fun evaluate(
@@ -124,8 +125,11 @@ class DefaultSafetyGate(
         rollbackActionJson: String?,
     ): GateDecision {
         val target = invocation.targetEntity ?: tool.extractTargetEntity(invocation.arguments)
-        val checkPackageBlacklist = tool.riskLevel != RiskLevel.LOW || tool.name == "ui_launch_app"
-        if (context.blacklistPolicy.isTargetForbidden(target, checkPackageBlacklist)) {
+        val configuration = configurationProvider()
+        val policy = configuration.policy(context.blacklistPolicy)
+        val risk = invocation.riskOverride ?: tool.riskLevel
+        val checkPackageBlacklist = risk != RiskLevel.LOW || tool.name == "ui_launch_app"
+        if (policy.isTargetForbidden(target, checkPackageBlacklist)) {
             return GateDecision.HardBlock(
                 errorCode = "ERR_SAFETY_BLOCKED_BLACKLIST",
                 reason = "目标 [$target] 命中系统核心包、金融应用或受限分区黑名单，已拦截。",
@@ -139,8 +143,8 @@ class DefaultSafetyGate(
             )
         }
 
-        if (tool.riskLevel == RiskLevel.LOW) {
-            if (context.autoAllowReadOnly) {
+        if (risk == RiskLevel.LOW) {
+            if (context.autoAllowReadOnly && configuration.autoAllowReadOnly) {
                 return GateDecision.AutoAllow
             }
             return GateDecision.ConfirmRequired(
@@ -149,7 +153,7 @@ class DefaultSafetyGate(
                 riskLevel = RiskLevel.LOW,
                 foreground = context.isForegroundSession,
                 previewTitle = "确认执行只读工具 ${tool.name}",
-                previewDetail = target ?: invocation.arguments.toString(),
+                previewDetail = "工具：${tool.name}\n目标：${target ?: "当前环境"}\n参数：${invocation.arguments}\n${invocation.diffPreview.orEmpty()}",
             )
         }
 
@@ -160,7 +164,7 @@ class DefaultSafetyGate(
                 sessionId = context.sessionId,
                 toolName = tool.name,
                 targetEntity = target ?: "-",
-                riskLevel = tool.riskLevel,
+                riskLevel = risk,
                 beforeStateJson = beforeStateJson,
                 rollbackActionJson = rollbackActionJson,
                 status = AuditStatus.PENDING,
@@ -168,12 +172,12 @@ class DefaultSafetyGate(
             ),
         )
 
-        if (context.fullAutoAuthorize || fullAutoAuthorizeProvider()) {
+        if (!invocation.forceConfirmation && (context.fullAutoAuthorize || fullAutoAuthorizeProvider() || configuration.fullAutoAuthorize)) {
             return GateDecision.AllowWithSnapshot(snapshotId)
         }
 
         val domainKey = "${tool.name}:${target.orEmpty()}"
-        if (tool.riskLevel == RiskLevel.MEDIUM &&
+        if (!invocation.forceConfirmation && configuration.allowSessionWaivers && risk == RiskLevel.MEDIUM &&
             context.isForegroundSession &&
             domainKey in context.sessionDomainWaivers
         ) {
@@ -184,18 +188,17 @@ class DefaultSafetyGate(
             append("工具：${tool.name}\n")
             if (!target.isNullOrBlank()) append("目标：$target\n")
             if (!invocation.diffPreview.isNullOrBlank()) {
-                append("差异预览：\n${invocation.diffPreview}")
-            } else {
-                append("参数：${invocation.arguments}")
+                append("差异预览：\n${invocation.diffPreview}\n")
             }
+            append("参数：${invocation.arguments}")
         }
 
         return GateDecision.ConfirmRequired(
             approvalId = UUID.randomUUID().toString(),
             sessionId = context.sessionId,
-            riskLevel = tool.riskLevel,
+            riskLevel = risk,
             foreground = context.isForegroundSession,
-            previewTitle = if (tool.riskLevel == RiskLevel.HIGH) "高危操作确认" else "变更操作确认",
+            previewTitle = if (risk == RiskLevel.HIGH) "高危操作确认" else "变更操作确认",
             previewDetail = detail,
             snapshotId = snapshotId,
         )

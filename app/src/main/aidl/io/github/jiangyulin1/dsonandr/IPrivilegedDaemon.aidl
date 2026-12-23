@@ -5,6 +5,8 @@ package io.github.jiangyulin1.dsonandr;
  */
 interface IPrivilegedDaemon {
     String probeIdentity();
+    String resolvePathJson(String path);
+    String inspectPathJson(String path, boolean includeContent, boolean recursive);
     String execCommandJson(String command, long timeoutMs, int maxOutputBytes);
     String listDirectoryJson(String path, int maxEntries, boolean sortBySize);
     String dumpUiTreeJson(boolean includeBase64Preview);
@@ -14,5 +16,6 @@ interface IPrivilegedDaemon {
     boolean injectTextViaClipboard(String text);
     String installApkJson(String apkPath, boolean grantRuntimePerms);
     String writeFileWithBackupJson(String targetPath, String newContentUtf8, String backupPath);
+    String writeFileWithBackupCheckedJson(String targetPath, String newContentUtf8, String backupPath, String expectedRevision);
     void abortActiveOperations();
 }

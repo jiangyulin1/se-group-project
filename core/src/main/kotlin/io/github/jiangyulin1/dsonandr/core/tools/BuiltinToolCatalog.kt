@@ -4,6 +4,8 @@ import io.github.jiangyulin1.dsonandr.core.channel.PrivilegedChannel
 import io.github.jiangyulin1.dsonandr.core.model.RiskLevel
 import io.github.jiangyulin1.dsonandr.core.model.ToolResult
 import io.github.jiangyulin1.dsonandr.core.model.UiInputEvent
+import io.github.jiangyulin1.dsonandr.core.safety.ShellArguments
+import io.github.jiangyulin1.dsonandr.core.safety.RawShellPolicy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -114,7 +116,7 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val root = args.str("root_path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 root_path")
             val n = (args.int("top_n") ?: 10).coerceIn(1, 50)
-            val res = channel.execCommandJson("du -sk \"$root\"/* 2>/dev/null | sort -rn | head -n $n")
+            val res = channel.execCommandJson("du -sk ${ShellArguments.path(root)}/* 2>/dev/null | sort -rn | head -n $n")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
@@ -134,7 +136,7 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val path = args.str("path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 path")
             val max = (args.int("max_bytes") ?: 65_536).coerceIn(128, 65_536)
-            val res = channel.execCommandJson("head -c $max \"$path\"")
+            val res = channel.execCommandJson("head -c $max ${ShellArguments.path(path)}")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
@@ -156,8 +158,9 @@ object BuiltinToolCatalog {
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val path = args.str("path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 path")
             val content = args.str("new_content") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 new_content")
-            val backupPath = args.str("_backup_path") ?: "$path.bak"
-            val res = channel.writeFileWithBackupJson(path, content, backupPath)
+            val backupPath = args.str("_backup_path") ?: return ToolResult(false,"ERR_MISSING_PREVIEW","修改必须先经过真实差异预览")
+            val revision = args.str("_expected_revision") ?: return ToolResult(false,"ERR_MISSING_PREVIEW","缺少预览版本")
+            val res = channel.writeFileWithBackupCheckedJson(path, content, backupPath, revision)
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
@@ -165,9 +168,10 @@ object BuiltinToolCatalog {
     private fun fileDeleteTool() = object : AgentTool {
         override val name = "file_delete"
         override val riskLevel = RiskLevel.HIGH
+        override val lockKind = ResourceLockKind.PACKAGE_WRITE
         override val schema = ToolSchema(
             name = name,
-            description = "删除指定缓存文件或目录，必须经过用户高危确认",
+            description = "删除指定缓存文件或目录；默认高危确认，始终核对实际目标与完整清单",
             parameters = simpleObjSchema(listOf("path")) {
                 put("path", propStr("待删除路径"))
             },
@@ -175,7 +179,7 @@ object BuiltinToolCatalog {
         override fun extractTargetEntity(args: JsonObject) = args.str("path")
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val path = args.str("path") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 path")
-            val res = channel.execCommandJson("rm -rf \"$path\"")
+            val res = channel.execCommandJson("rm -rf -- ${ShellArguments.path(path)}")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { "已删除 $path" })
         }
     }
@@ -193,7 +197,8 @@ object BuiltinToolCatalog {
         override fun extractTargetEntity(args: JsonObject) = args.str("package_name")
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val pkg = args.str("package_name") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 package_name")
-            val res = channel.execCommandJson("cmd appops get $pkg && dumpsys package $pkg | grep -E 'permission|granted=' | head -n 60")
+            val safePkg = ShellArguments.identifier(pkg)
+            val res = channel.execCommandJson("cmd appops get $safePkg && dumpsys package $safePkg | grep -E 'permission|granted=' | head -n 60")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
@@ -217,7 +222,7 @@ object BuiltinToolCatalog {
             val perm = args.str("permission") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 permission")
             val grant = args.str("grant") == "true"
             val verb = if (grant) "grant" else "revoke"
-            val res = channel.execCommandJson("pm $verb $pkg $perm")
+            val res = channel.execCommandJson("pm $verb ${ShellArguments.identifier(pkg)} ${ShellArguments.identifier(perm)}")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { "pm $verb $pkg $perm 完成" })
         }
     }
@@ -240,7 +245,8 @@ object BuiltinToolCatalog {
             val pkg = args.str("package_name") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 package_name")
             val op = args.str("op") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 op")
             val mode = args.str("mode") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 mode")
-            val res = channel.execCommandJson("cmd appops set $pkg $op $mode")
+            require(mode in setOf("allow", "ignore", "deny", "default"))
+            val res = channel.execCommandJson("cmd appops set ${ShellArguments.identifier(pkg)} ${ShellArguments.identifier(op)} ${ShellArguments.quote(mode)}")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { "appops $pkg $op -> $mode 完成" })
         }
     }
@@ -262,7 +268,7 @@ object BuiltinToolCatalog {
             val pkg = args.str("package_name") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 package_name")
             val enabled = args.str("enabled") == "true"
             val verb = if (enabled) "enable" else "disable-user --user 0"
-            val res = channel.execCommandJson("pm $verb $pkg")
+            val res = channel.execCommandJson("pm $verb ${ShellArguments.identifier(pkg)}")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { "pm $verb $pkg 完成" })
         }
     }
@@ -284,6 +290,8 @@ object BuiltinToolCatalog {
             val pkg = args.str("package_name")
             val lines = (args.int("lines") ?: 80).coerceIn(10, 300)
             val level = args.str("min_level") ?: "E"
+            require(level in setOf("W", "E", "F")) { "无效日志级别" }
+            pkg?.takeIf { it.isNotBlank() }?.let { ShellArguments.identifier(it) }
             val cmd = if (pkg.isNullOrBlank()) "logcat -d -t $lines *:$level"
             else "PID=\$(pidof -s $pkg); if [ -n \"\$PID\" ]; then logcat -d --pid=\$PID -t $lines *:$level; else logcat -d -t $lines *:$level | grep -F \"$pkg\"; fi"
             val res = channel.execCommandJson(cmd)
@@ -318,7 +326,7 @@ object BuiltinToolCatalog {
         override fun extractTargetEntity(args: JsonObject) = args.str("package_name")
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val pkg = args.str("package_name") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 package_name")
-            val res = channel.execCommandJson("dumpsys meminfo $pkg | head -n 40")
+            val res = channel.execCommandJson("dumpsys meminfo ${ShellArguments.identifier(pkg)} | head -n 40")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }
@@ -337,7 +345,7 @@ object BuiltinToolCatalog {
         override fun extractTargetEntity(args: JsonObject) = args.str("package_name")
         override suspend fun execute(args: JsonObject, channel: PrivilegedChannel): ToolResult {
             val pkg = args.str("package_name") ?: return ToolResult(false, "ERR_INVALID_ARGS", "缺少 package_name")
-            val res = channel.execCommandJson("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+            val res = channel.execCommandJson("monkey -p ${ShellArguments.identifier(pkg)} -c android.intent.category.LAUNCHER 1")
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { "已拉起 $pkg" })
         }
     }
@@ -459,7 +467,7 @@ object BuiltinToolCatalog {
         override val riskLevel = RiskLevel.HIGH
         override val schema = ToolSchema(
             name = name,
-            description = "兜底非交互 Android sh 命令执行（UTF-8 <= 2048 字节，强制逐条确认）",
+            description = "校验后执行单条诊断命令；常见写命令转入结构化工具审批。不支持解释器、组合命令或重定向，UTF-8 <= 2048 字节，始终逐条确认",
             parameters = simpleObjSchema(listOf("command")) {
                 put("command", propStr("Android sh 命令"))
                 put("timeout_ms", propInt("超时毫秒，100-60000"))
@@ -472,7 +480,11 @@ object BuiltinToolCatalog {
                 return ToolResult(false, "ERR_INVALID_ARGS", "命令超过 2048 字节上限")
             }
             val timeout = (args.int("timeout_ms") ?: 30_000).toLong().coerceIn(100L, 60_000L)
-            val res = channel.execCommandJson(cmd, timeoutMs = timeout)
+            val checked = runCatching { RawShellPolicy.check(cmd) }.getOrElse {
+                return ToolResult(false, "ERR_RAW_COMMAND_POLICY", it.message ?: "命令不符合安全策略")
+            }
+            if (checked.toolName != null) return ToolResult(false, "ERR_RAW_COMMAND_POLICY", "写命令必须经过工具网关的结构化审批")
+            val res = channel.execCommandJson(requireNotNull(checked.command), timeoutMs = timeout)
             return ToolResult(res.ok, res.errorCode, res.stdout.ifBlank { res.stderr })
         }
     }

@@ -20,6 +20,9 @@ import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.data.EncryptedKeyStore
 import io.github.jiangyulin1.dsonandr.data.ModelProfileEntity
 import io.github.jiangyulin1.dsonandr.data.RoomPersistenceModule
+import io.github.jiangyulin1.dsonandr.data.RoomModelProfileStore
+import io.github.jiangyulin1.dsonandr.data.RoomSafetyConfigurationStore
+import io.github.jiangyulin1.dsonandr.data.RoomSkillStore
 import io.github.jiangyulin1.dsonandr.ui.UiAutomationOverlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,25 +50,25 @@ class AppContainer(
     val keyStore: EncryptedKeyStore = EncryptedKeyStore(appContext)
     private val appPrefs = appContext.getSharedPreferences("ds_on_andr_prefs", Context.MODE_PRIVATE)
 
-    @Volatile
-    var fullAutoAuthorize: Boolean = appPrefs.getBoolean("full_auto_authorize", false)
-        private set
+    val fullAutoAuthorize: Boolean get() = safetySettings.state.value.fullAutoAuthorize
 
-    fun setFullAutoAuthorize(enabled: Boolean) {
-        fullAutoAuthorize = enabled
-        appPrefs.edit().putBoolean("full_auto_authorize", enabled).apply()
+    suspend fun setFullAutoAuthorize(enabled: Boolean) = withContext(Dispatchers.IO) {
+        safetySettings.update { it.copy(fullAutoAuthorize=enabled) }
     }
 
     val persistence: RoomPersistenceModule = RoomPersistenceModule.create(appContext)
+    val modelProfiles = RoomModelProfileStore(persistence.database, keyStore)
+    val safetySettings = RoomSafetyConfigurationStore(persistence.database,appPrefs)
     val skillLoader: SkillLoader = SkillLoader().also {
         AndroidSkillAssetLoader.loadBuiltinSkills(appContext, it)
     }
     val llmClient: OpenAiCompatLlmClient = OpenAiCompatLlmClient()
     val toolRegistry = BuiltinToolCatalog.createDefaultRegistry()
+    val skills = RoomSkillStore(persistence.database,skillLoader,toolRegistry.all().map { it.name }.toSet())
     val arbitrator = DeviceResourceArbitrator()
     val safetyGate = DefaultSafetyGate(
         snapshotStore = persistence.auditSnapshotStore(),
-        fullAutoAuthorizeProvider = { fullAutoAuthorize },
+        configurationProvider = { safetySettings.load() },
     )
     val contextAssembler = ContextAssembler(
         skillLoader = skillLoader,
@@ -78,6 +81,7 @@ class AppContainer(
         arbitrator = arbitrator,
         contextAssembler = contextAssembler,
         approvalStore = persistence.approvalStore,
+        configurationProvider = { safetySettings.load() },
     )
     val coordinatorAgent = CoordinatorAgent(
         llmClient = llmClient,
@@ -87,7 +91,9 @@ class AppContainer(
         gateway = toolGateway,
     )
     private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val auditRecovery = AuditRecoveryService(persistence.auditSnapshotStore(), privilegedChannel, arbitrator)
+    val auditRecovery = AuditRecoveryService(persistence.auditSnapshotStore(), privilegedChannel, arbitrator,
+        onMutationStart={contextAssembler.beginMutation()},onMutationEnd={contextAssembler.endMutation()},
+        policyProvider={safetySettings.load().policy()})
 
     init {
         containerScope.launch { persistence.approvalStore.recoverInterrupted() }
@@ -96,6 +102,8 @@ class AppContainer(
     val runtimeCoordinator = AgentRuntimeCoordinator(
         coordinatorAgent = coordinatorAgent,
         channel = privilegedChannel,
+        sessionPersistence = persistence.sessions,
+        beforeTurn = { initializeConfiguration() },
     )
     val uiOverlay = UiAutomationOverlay(
         context = appContext,
@@ -114,8 +122,9 @@ class AppContainer(
     )
 
     suspend fun currentDevicePrerequisite(): DevicePrerequisite {
+        initializeConfiguration()
         val status = privilegedChannel.status()
-        val defaultPolicy = BlacklistPolicy()
+        val defaultPolicy = safetySettings.load().policy()
         return DevicePrerequisite(
             deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             androidApiLevel = Build.VERSION.SDK_INT,
@@ -126,37 +135,16 @@ class AppContainer(
         )
     }
 
-    suspend fun loadActiveModelConfig(): Pair<ModelProfile, String> = withContext(Dispatchers.IO) {
-        val active = persistence.modelProfileDao.getActive()
-        val profile = if (active != null) {
-            ModelProfile(
-                id = active.id,
-                name = active.name,
-                presetId = active.presetId,
-                baseUrl = active.baseUrl,
-                modelId = active.modelId,
-                maxContextTurns = active.maxContextTurns,
-                isActive = active.isActive,
-            )
-        } else {
-            ModelPresetCatalog.defaultProfile()
-        }
-        profile to keyStore.getApiKey(profile.id)
+    suspend fun initializeConfiguration() {
+        safetySettings.load()
+        skills.initialize()
     }
 
-    suspend fun saveActiveModelConfig(profile: ModelProfile, apiKey: String) = withContext(Dispatchers.IO) {
-        val entity = ModelProfileEntity(
-            id = profile.id,
-            name = profile.name,
-            presetId = profile.presetId,
-            baseUrl = profile.baseUrl,
-            modelId = profile.modelId,
-            maxContextTurns = profile.maxContextTurns,
-            isActive = true,
-            updatedAt = System.currentTimeMillis(),
-        )
-        persistence.modelProfileDao.upsert(entity)
-        persistence.modelProfileDao.setActive(profile.id)
-        keyStore.saveApiKey(profile.id, apiKey)
+    suspend fun loadActiveModelConfig(): Pair<ModelProfile, String> = withContext(Dispatchers.IO) {
+        modelProfiles.active(ModelPresetCatalog.defaultProfile())
+    }
+
+    suspend fun saveActiveModelConfig(profile: ModelProfile, apiKey: String, credentialBaseUrl: String) = withContext(Dispatchers.IO) {
+        modelProfiles.saveAndActivate(profile, apiKey, credentialBaseUrl)
     }
 }

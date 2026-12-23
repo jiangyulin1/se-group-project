@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,10 +25,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +80,10 @@ import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
 import io.github.jiangyulin1.dsonandr.runtime.AppContainer
 import io.github.jiangyulin1.dsonandr.runtime.ModelPresetCatalog
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import java.util.UUID
 
 private val BrandBlue = Color(0xFF4D6BFE)
 private val UserBubbleBg = Color(0xFFF0F4FF)
@@ -98,11 +106,14 @@ fun MainConsoleScreen(container: AppContainer) {
 
     val summaries by container.runtimeCoordinator.sessionSummaries.collectAsState()
     val consoleState = container.consoleState
+    val persistenceError by container.runtimeCoordinator.persistenceError.collectAsState()
+    val safetyConfiguration by container.safetySettings.state.collectAsState()
     val activeSessionId = consoleState.activeSessionId
 
     var channelStatus by remember { mutableStateOf(ChannelStatus(ChannelState.SERVICE_STOPPED)) }
     var currentProfile by remember { mutableStateOf(ModelPresetCatalog.defaultProfile()) }
     var currentApiKey by remember { mutableStateOf("") }
+    var modelConfigError by remember { mutableStateOf("") }
 
     var showSettings by remember { mutableStateOf(false) }
     var showModelQuickSheet by remember { mutableStateOf(false) }
@@ -122,6 +133,13 @@ fun MainConsoleScreen(container: AppContainer) {
         scope.launch { channelStatus = container.privilegedChannel.status() }
     }
 
+    fun answerApproval(request: GateDecision.ConfirmRequired, decision: ApprovalDecision) {
+        if (!container.runtimeCoordinator.resolveApproval(request.approvalId,decision)) {
+            consoleState.persistenceFeedback="审批已处理或已失效，未重复提交决定"
+        }
+        approvalTechExpanded=false
+    }
+
     fun sendPrompt(
         promptText: String,
         mentions: List<MentionEntity> = emptyList(),
@@ -131,8 +149,9 @@ fun MainConsoleScreen(container: AppContainer) {
         if (clean.isBlank()) return
         consoleState.appendUserMessage(activeSessionId, clean, mentions, slashCmd)
         scope.launch {
-            val prereq = container.currentDevicePrerequisite()
-            container.runtimeCoordinator.submitPrompt(
+            try {
+                val prereq = container.currentDevicePrerequisite()
+                container.runtimeCoordinator.submitPrompt(
                 sessionId = activeSessionId,
                 userPrompt = clean,
                 profile = currentProfile,
@@ -140,21 +159,34 @@ fun MainConsoleScreen(container: AppContainer) {
                 prerequisite = prereq,
                 mentions = mentions,
                 explicitSlashCmd = slashCmd,
-            )
+                )
+            } catch (_: Exception) { consoleState.reportSubmissionFailure(activeSessionId) }
         }
     }
 
     LaunchedEffect(Unit) {
         refreshChannel()
-        val (savedProfile, savedKey) = container.loadActiveModelConfig()
-        currentProfile = savedProfile
-        currentApiKey = savedKey
+        try {
+            val (savedProfile, savedKey) = container.loadActiveModelConfig()
+            currentProfile = savedProfile
+            currentApiKey = savedKey
+        } catch (_: Exception) { modelConfigError = "无法读取加密密钥，请在设置中检查模型方案" }
     }
 
     LaunchedEffect(Unit) {
         container.shizukuStateTicks.collect {
             channelStatus = container.privilegedChannel.status()
         }
+    }
+
+    val visibleError = modelConfigError.ifBlank { persistenceError ?: consoleState.persistenceFeedback }
+    if (visibleError.isNotBlank()) {
+        val acknowledge = {
+            modelConfigError = ""; consoleState.persistenceFeedback = ""
+            container.runtimeCoordinator.acknowledgePersistenceError()
+        }
+        AlertDialog(onDismissRequest = acknowledge, title = { Text("操作未完成") },
+            text = { Text(visibleError) }, confirmButton = { TextButton(onClick = acknowledge) { Text("知道了") } })
     }
 
     if (showSettings) {
@@ -164,10 +196,9 @@ fun MainConsoleScreen(container: AppContainer) {
             currentProfile = currentProfile,
             currentApiKey = currentApiKey,
             onRefreshChannel = { refreshChannel() },
-            onSaveModel = { prof, key ->
+            onModelChanged = { prof, key ->
                 currentProfile = prof
                 currentApiKey = key
-                scope.launch { container.saveActiveModelConfig(prof, key) }
             },
             onBack = { showSettings = false },
         )
@@ -179,7 +210,8 @@ fun MainConsoleScreen(container: AppContainer) {
     val activeTraces = consoleState.sessionTraces[activeSessionId].orEmpty()
     val activeToolLogs = consoleState.sessionToolLogs[activeSessionId].orEmpty()
     val activeStreaming = consoleState.sessionStreamingText[activeSessionId].orEmpty()
-    val activeApproval = consoleState.pendingApprovals[activeSessionId]
+    val activeApproval = consoleState.pendingApprovals.values.filter { it.sessionId == activeSessionId }
+        .minWithOrNull(compareBy<GateDecision.ConfirmRequired> { it.createdAt }.thenBy { it.approvalId })
     val isRunning = consoleState.sessionRunning[activeSessionId] == true
 
     LaunchedEffect(activeMessages.size, activeStreaming.length, activeToolLogs.size) {
@@ -655,15 +687,14 @@ fun MainConsoleScreen(container: AppContainer) {
                         techExpanded = approvalTechExpanded,
                         onToggleTech = { approvalTechExpanded = !approvalTechExpanded },
                         onDeny = {
-                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.DENY)
-                            consoleState.pendingApprovals.remove(activeSessionId)
-                            approvalTechExpanded = false
+                            answerApproval(activeApproval,ApprovalDecision.DENY)
                         },
                         onApprove = {
-                            container.runtimeCoordinator.resolveApproval(activeApproval.approvalId, ApprovalDecision.ALLOW_ONCE)
-                            consoleState.pendingApprovals.remove(activeSessionId)
-                            approvalTechExpanded = false
+                            answerApproval(activeApproval,ApprovalDecision.ALLOW_ONCE)
                         },
+                        onApproveForSession = if (safetyConfiguration.allowSessionWaivers && activeApproval.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.MEDIUM) ({
+                            answerApproval(activeApproval,ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN)
+                        }) else null,
                     )
                 }
 
@@ -826,15 +857,26 @@ fun MainConsoleScreen(container: AppContainer) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                val updated = currentProfile.copy(
-                                    name = preset.displayName,
-                                    presetId = preset.id,
-                                    baseUrl = preset.defaultBaseUrl,
-                                    modelId = preset.defaultModelId,
-                                )
-                                currentProfile = updated
-                                scope.launch { container.saveActiveModelConfig(updated, currentApiKey) }
-                                showModelQuickSheet = false
+                                scope.launch {
+                                    try {
+                                        val saved = withContext(Dispatchers.IO) {
+                                            container.modelProfiles.list().firstOrNull {
+                                                it.presetId == preset.id && it.baseUrl == preset.defaultBaseUrl
+                                            }
+                                        }
+                                        val (updated, key) = if (saved != null) {
+                                            withContext(Dispatchers.IO) { container.modelProfiles.activate(saved.id) }
+                                        } else {
+                                            val fresh = currentProfile.copy(id = UUID.randomUUID().toString(), name = preset.displayName,
+                                                presetId = preset.id, baseUrl = preset.defaultBaseUrl, modelId = preset.defaultModelId)
+                                            container.saveActiveModelConfig(fresh, "", fresh.baseUrl)
+                                            fresh to ""
+                                        }
+                                        currentProfile = updated
+                                        currentApiKey = key
+                                        showModelQuickSheet = false
+                                    } catch (_: Exception) { modelConfigError = "切换失败，请检查加密存储后重试" }
+                                }
                             },
                     ) {
                         Row(
@@ -953,7 +995,14 @@ private fun PlainApprovalCard(
     onToggleTech: () -> Unit,
     onDeny: () -> Unit,
     onApprove: () -> Unit,
+    onApproveForSession: (() -> Unit)? = null,
 ) {
+    var now by remember(approval.approvalId) { mutableStateOf(System.currentTimeMillis()) }
+    var submitted by remember(approval.approvalId) { mutableStateOf(false) }
+    LaunchedEffect(approval.approvalId) {
+        while (now < approval.expiresAt) { delay(250); now = System.currentTimeMillis() }
+    }
+    val remaining = ((approval.expiresAt - now).coerceAtLeast(0L) + 999) / 1000
     val lines = approval.previewDetail.lines()
     val rawTool = lines.firstOrNull { it.startsWith("工具：") }?.removePrefix("工具：")?.trim().orEmpty()
     val rawTarget = lines.firstOrNull { it.startsWith("目标：") }?.removePrefix("目标：")?.trim().orEmpty()
@@ -963,7 +1012,9 @@ private fun PlainApprovalCard(
         append(rawTarget.ifBlank { "当前手机环境" })
         append(" 执行「$friendlyAction」操作。")
         if (rawTool == "file_patch_apply") {
-            append("修改前会自动保留独立备份，随时可在设置中一键撤销。")
+            append("修改前会保留独立备份，可在设置中核对并申请恢复。")
+        } else if (rawTool == "file_delete") {
+            append("删除无法通用恢复，请核对清单与总大小后决定。")
         } else {
             append("操作记录会自动留存。")
         }
@@ -987,6 +1038,9 @@ private fun PlainApprovalCard(
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFF111827),
             )
+            val risk=when(approval.riskLevel.name) { "LOW" -> "低"; "MEDIUM" -> "中"; else -> "高" }
+            Text("风险：$risk · 剩余 ${remaining} 秒，超时自动拒绝", fontSize = 12.sp)
+            approval.previewDetail.lines().firstOrNull { it.startsWith("总字节数：") }?.let { Text(it,fontSize=12.sp) }
             Text(
                 text = plainSummary,
                 fontSize = 12.sp,
@@ -1004,7 +1058,7 @@ private fun PlainApprovalCard(
                     color = Color.White,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(max=260.dp).verticalScroll(rememberScrollState()),
                 ) {
                     Text(
                         text = approval.previewDetail,
@@ -1018,13 +1072,18 @@ private fun PlainApprovalCard(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
-                    onClick = onDeny,
+                    enabled = remaining > 0 && !submitted,
+                    onClick = {submitted=true;onDeny()},
                 ) { Text("暂不执行", maxLines = 1) }
                 Button(
                     modifier = Modifier.weight(1f),
+                    enabled = remaining > 0 && !submitted,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                    onClick = onApprove,
+                    onClick = {submitted=true;onApprove()},
                 ) { Text("确认执行", maxLines = 1) }
+            }
+            if (onApproveForSession != null) {
+                TextButton(enabled = remaining > 0 && !submitted, onClick = {submitted=true;onApproveForSession()}) { Text("本会话同工具、同目标允许") }
             }
         }
     }

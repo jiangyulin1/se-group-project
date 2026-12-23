@@ -1,241 +1,296 @@
 package io.github.jiangyulin1.dsonandr.core.agent
 
 import io.github.jiangyulin1.dsonandr.core.channel.PrivilegedChannel
-import io.github.jiangyulin1.dsonandr.core.model.AgentEvent
-import io.github.jiangyulin1.dsonandr.core.model.ApprovalDecision
-import io.github.jiangyulin1.dsonandr.core.model.ChatMessage
-import io.github.jiangyulin1.dsonandr.core.model.ChatRole
-import io.github.jiangyulin1.dsonandr.core.model.DevicePrerequisite
-import io.github.jiangyulin1.dsonandr.core.model.MentionEntity
-import io.github.jiangyulin1.dsonandr.core.model.ModelProfile
-import io.github.jiangyulin1.dsonandr.core.model.SessionState
-import io.github.jiangyulin1.dsonandr.core.model.SessionSummary
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import io.github.jiangyulin1.dsonandr.core.model.*
+import io.github.jiangyulin1.dsonandr.core.safety.PendingApprovalQueue
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * 多会话并行任务调度中心：
- * 托管于后台 ForegroundService，支持多个独立运维会话并发执行，
- * 并在后台会话触发审批时通过事件总线通知抽屉角标与系统通知栏（非打扰模式）。
- */
+/** Owns execution and durable state independently of screen event collectors. */
 class AgentRuntimeCoordinator(
     private val coordinatorAgent: CoordinatorAgent,
     private val channel: PrivilegedChannel,
     private val parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val sessionPersistence: SessionPersistence = NoSessionPersistence,
+    private val beforeTurn: suspend () -> Unit = {},
 ) {
-    private data class SessionSlot(
-        val sessionId: String,
-        var title: String,
-        var state: SessionState = SessionState.IDLE,
-        var activeSubAgents: Int = 0,
-        var pendingApprovalId: String? = null,
-        var updatedAt: Long = System.currentTimeMillis(),
-        val history: MutableList<ChatMessage> = mutableListOf(),
-        val waivers: MutableSet<String> = mutableSetOf(),
-        var activeJob: Job? = null,
-    )
+    private class SessionSlot(val id: String, var title: String) {
+        var state = SessionState.IDLE
+        var pendingApprovalId: String? = null
+        var activeSubAgents = 0
+        var updatedAt = System.currentTimeMillis()
+        val history = mutableListOf<ChatMessage>()
+        val changes = Mutex()
+        val waivers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        val traces = linkedMapOf<String, SubAgentTrace>()
+        val skills = linkedSetOf<String>()
+        var assistantId: String? = null
+        var assistantCreatedAt = 0L
+        var assistantText = ""
+        var lastMessageTime = 0L
+        fun summary() = SessionSummary(id,title,state,activeSubAgents,pendingApprovalId,updatedAt)
+        fun nextMessageTime(): Long = maxOf(System.currentTimeMillis(),lastMessageTime + 1).also { lastMessageTime = it }
+    }
 
-    private val sessions = ConcurrentHashMap<String, SessionSlot>()
-    private val pendingApprovals = ConcurrentHashMap<String, CompletableDeferred<ApprovalDecision>>()
+    private val sessions = ConcurrentHashMap<String,SessionSlot>()
+    private val runningJobs = ConcurrentHashMap<String,Job>()
+    private val deleted = ConcurrentHashMap.newKeySet<String>()
+    private val approvals = PendingApprovalQueue()
+    val pendingApprovalRequests = approvals.requests
+    private val summaries = MutableStateFlow<List<SessionSummary>>(emptyList())
+    val sessionSummaries = summaries.asStateFlow()
+    private val eventBus = MutableSharedFlow<AgentEvent>(extraBufferCapacity=128)
+    val events = eventBus.asSharedFlow()
+    private val storageError = MutableStateFlow<String?>(null)
+    val persistenceError = storageError.asStateFlow()
+    private val restored = CompletableDeferred<Unit>()
+    private var restoreFailed = false
 
-    @Volatile
-    var foregroundSessionId: String? = null
+    @Volatile var foregroundSessionId: String? = null
+        set(value) { field = value; approvals.setForeground(value) }
 
-    private val _sessionSummaries = MutableStateFlow<List<SessionSummary>>(emptyList())
-    val sessionSummaries: StateFlow<List<SessionSummary>> = _sessionSummaries.asStateFlow()
+    init {
+        parentScope.launch {
+            try {
+                sessionPersistence.restore().forEach { stored ->
+                    if (stored.summary.sessionId !in deleted) {
+                        val slot = SessionSlot(stored.summary.sessionId,stored.summary.title)
+                        slot.state = if (stored.summary.state in setOf(SessionState.IDLE,SessionState.COMPLETED,SessionState.CANCELLED,SessionState.FAILED))
+                            stored.summary.state else SessionState.CANCELLED
+                        slot.updatedAt = stored.summary.updatedAt
+                        val messages = stored.messages.map { message ->
+                            message.copy(subAgentTraces=message.subAgentTraces.map { trace ->
+                                if (trace.status in setOf(SubAgentStatus.COMPLETED,SubAgentStatus.FAILED)) trace
+                                else trace.copy(status=SubAgentStatus.FAILED,summary="进程重启前任务未完成")
+                            })
+                        }
+                        slot.history.addAll(messages)
+                        slot.lastMessageTime = messages.maxOfOrNull { it.createdAt } ?: 0L
+                        if (sessions.putIfAbsent(slot.id,slot) == null) {
+                            sessionPersistence.save(slot.summary())
+                            messages.filterIndexed { index, value -> value != stored.messages[index] }.forEach {
+                                sessionPersistence.save(slot.summary(),it)
+                            }
+                        }
+                    }
+                }
+                publishSummaries()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                restoreFailed = true
+                storageError.value = "无法完整恢复历史记录，请检查本地数据库后重试"
+            } finally { restored.complete(Unit) }
+        }
+    }
 
-    private val _events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 128)
-    val events: SharedFlow<AgentEvent> = _events.asSharedFlow()
+    suspend fun awaitRestored() {
+        restored.await()
+        check(!restoreFailed) { "历史记录恢复失败，已停止启动新任务以免丢失上下文" }
+    }
+
+    fun acknowledgePersistenceError() { storageError.value = null }
 
     fun createSession(title: String = "新运维任务"): String {
         val id = UUID.randomUUID().toString()
-        sessions[id] = SessionSlot(sessionId = id, title = title)
+        sessions[id] = SessionSlot(id,title)
         publishSummaries()
         return id
     }
 
+    suspend fun history(sessionId: String): List<ChatMessage> {
+        awaitRestored()
+        val slot = sessions[sessionId] ?: return emptyList()
+        return slot.changes.withLock { slot.history.toList() }
+    }
+
     fun submitPrompt(
-        sessionId: String,
-        userPrompt: String,
-        profile: ModelProfile,
-        apiKey: String,
-        prerequisite: DevicePrerequisite,
-        mentions: List<MentionEntity> = emptyList(),
+        sessionId: String, userPrompt: String, profile: ModelProfile, apiKey: String,
+        prerequisite: DevicePrerequisite, mentions: List<MentionEntity> = emptyList(),
         explicitSlashCmd: String? = null,
     ): Job {
-        val slot = sessions.computeIfAbsent(sessionId) {
-            SessionSlot(sessionId = sessionId, title = userPrompt.take(24).ifBlank { "运维会话" })
-        }
-        slot.activeJob?.cancel()
-        if (slot.title == "新运维任务" && userPrompt.isNotBlank()) {
-            slot.title = userPrompt.take(24)
-        }
-
-        val job = parentScope.launch {
-            updateState(slot, SessionState.PLANNING)
-            val env = AgentRunEnv(
-                sessionId = sessionId,
-                profile = profile,
-                apiKey = apiKey,
-                prerequisite = prerequisite,
-                isForeground = { foregroundSessionId == sessionId },
-                sessionWaivers = slot.waivers,
-                emitEvent = { ev ->
-                    handleInternalEvent(slot, ev)
-                    _events.emit(ev)
-                },
-                approvalPrompter = { req ->
-                    val deferred = pendingApprovals.getOrPut(req.approvalId) { CompletableDeferred() }
-                    slot.pendingApprovalId = req.approvalId
-                    updateState(slot, SessionState.WAITING_APPROVAL)
-                    try {
-                        deferred.await()
-                    } finally {
-                        pendingApprovals.remove(req.approvalId)
-                        slot.pendingApprovalId = null
-                        updateState(slot, SessionState.RUNNING)
-                    }
-                },
-            )
-
+        var previous: Job? = null
+        val job = parentScope.launch(start=CoroutineStart.LAZY) {
+            var slot: SessionSlot? = null
             try {
-                updateState(slot, SessionState.RUNNING)
-                val historySnapshot = slot.history.toList()
-                slot.history.add(
-                    ChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        sessionId = sessionId,
-                        role = ChatRole.USER,
-                        content = userPrompt,
-                        mentions = mentions,
-                        createdAt = System.currentTimeMillis(),
-                    ),
-                )
-
-                val answer = coordinatorAgent.runTurn(userPrompt, historySnapshot, mentions, explicitSlashCmd, env)
-                slot.history.add(
-                    ChatMessage(
-                        id = UUID.randomUUID().toString(),
-                        sessionId = sessionId,
-                        role = ChatRole.ASSISTANT,
-                        content = answer,
-                        createdAt = System.currentTimeMillis(),
-                    ),
-                )
-                updateState(slot, SessionState.COMPLETED)
-                _events.emit(AgentEvent.TurnCompleted(sessionId, answer))
+                previous?.cancelAndJoin()
+                awaitRestored()
+                beforeTurn()
+                check(sessionId !in deleted) { "该会话已经删除，请新建对话" }
+                val active = sessions.computeIfAbsent(sessionId) { SessionSlot(sessionId,userPrompt.take(24).ifBlank { "运维会话" }) }
+                slot = active
+                val historySnapshot = active.changes.withLock {
+                    if (active.title in setOf("新运维任务","新对话","运维会话")) active.title = userPrompt.replace('\n',' ').take(24)
+                    active.traces.clear(); active.skills.clear()
+                    active.assistantId = UUID.randomUUID().toString()
+                    active.assistantText = ""
+                    active.state = SessionState.PLANNING
+                    active.updatedAt = System.currentTimeMillis()
+                    val prior = active.history.filter { it.content.isNotBlank() }.toList()
+                    val user = ChatMessage(UUID.randomUUID().toString(),sessionId,ChatRole.USER,userPrompt,mentions,
+                        loadedSkills=listOfNotNull(explicitSlashCmd),createdAt=active.nextMessageTime())
+                    persist(active,user)
+                    active.history.add(user)
+                    active.assistantCreatedAt = active.nextMessageTime()
+                    persistProgress(active)
+                    prior
+                }
+                publishSummaries()
+                val env = AgentRunEnv(sessionId,profile,apiKey,prerequisite,
+                    isForeground={foregroundSessionId == sessionId},sessionWaivers=active.waivers,
+                    emitEvent={ event -> handleInternalEvent(active,event); eventBus.emit(event) },
+                    approvalPrompter={ request ->
+                        val answer = approvals.register(request)
+                        refreshApprovalState(active)
+                        try { answer.await() } finally { approvals.remove(request.approvalId); refreshApprovalState(active) }
+                    })
+                updateState(active,SessionState.RUNNING)
+                val answer = coordinatorAgent.runTurn(userPrompt,historySnapshot,mentions,explicitSlashCmd,env)
+                active.changes.withLock {
+                    val assistant = ChatMessage(requireNotNull(active.assistantId),sessionId,ChatRole.ASSISTANT,answer,
+                        loadedSkills=active.skills.toList(),subAgentTraces=active.traces.values.toList(),createdAt=active.assistantCreatedAt)
+                    persist(active,assistant)
+                    active.history.add(assistant)
+                }
+                updateState(active,SessionState.COMPLETED)
+                eventBus.emit(AgentEvent.TurnCompleted(sessionId,answer))
             } catch (_: CancellationException) {
-                updateState(slot, SessionState.CANCELLED)
+                slot?.let { active -> withContext(NonCancellable) { finishAfterFailure(active,SessionState.CANCELLED) } }
             } catch (e: Exception) {
-                updateState(slot, SessionState.FAILED)
-                _events.emit(
-                    AgentEvent.ErrorOccurred(
-                        sessionId = sessionId,
-                        errorCode = "ERR_AGENT_RUNTIME",
-                        message = e.message ?: "运行时异常",
-                    ),
-                )
+                slot?.let { active -> withContext(NonCancellable) { finishAfterFailure(active,SessionState.FAILED) } }
+                eventBus.emit(AgentEvent.ErrorOccurred(sessionId,"ERR_AGENT_RUNTIME",e.message ?: "运行时异常"))
             } finally {
-                slot.activeSubAgents = 0
+                slot?.let { active ->
+                    withContext(NonCancellable) {
+                        active.changes.withLock {
+                            active.activeSubAgents = 0
+                            active.assistantId = null
+                            runCatching { persist(active) }
+                        }
+                    }
+                }
+                runningJobs.remove(sessionId,currentCoroutineContext()[Job])
                 publishSummaries()
             }
         }
-        slot.activeJob = job
+        runningJobs.compute(sessionId) { _, old -> previous = old; old?.cancel(); job }
+        job.start()
         return job
     }
 
-    fun resolveApproval(approvalId: String, decision: ApprovalDecision): Boolean {
-        val deferred = pendingApprovals[approvalId] ?: return false
-        return deferred.complete(decision)
-    }
+    fun resolveApproval(approvalId: String, decision: ApprovalDecision) = approvals.resolve(approvalId,decision)
 
     fun cancelSession(sessionId: String) {
-        val slot = sessions[sessionId] ?: return
-        slot.pendingApprovalId?.let { resolveApproval(it, ApprovalDecision.DENY) }
-        slot.activeJob?.cancel()
-        updateStateSyncOrPublish(slot, SessionState.CANCELLED)
-        _events.tryEmit(AgentEvent.StateChanged(slot.sessionId, SessionState.CANCELLED))
+        approvals.rejectSession(sessionId)
+        runningJobs[sessionId]?.cancel()
+        sessions[sessionId]?.let { slot ->
+            if (slot.state !in setOf(SessionState.COMPLETED,SessionState.FAILED,SessionState.CANCELLED)) {
+                slot.state = SessionState.CANCELLED
+                publishSummaries()
+                eventBus.tryEmit(AgentEvent.StateChanged(sessionId,SessionState.CANCELLED))
+            }
+        }
+    }
+
+    suspend fun deleteSession(sessionId: String) {
+        awaitRestored()
+        deleted += sessionId
+        try {
+            val job = runningJobs[sessionId]
+            cancelSession(sessionId)
+            job?.join()
+            sessionPersistence.delete(sessionId)
+            sessions.remove(sessionId)
+            publishSummaries()
+        } catch (e: Exception) { deleted -= sessionId; throw e }
     }
 
     suspend fun emergencyStopAllUiTasks() {
-        sessions.values.forEach { slot ->
-            slot.pendingApprovalId?.let { resolveApproval(it, ApprovalDecision.DENY) }
-            slot.activeJob?.cancel()
-            if (slot.state == SessionState.RUNNING || slot.state == SessionState.WAITING_APPROVAL || slot.state == SessionState.PLANNING) {
-                slot.state = SessionState.CANCELLED
-                slot.activeSubAgents = 0
-            }
-        }
+        runningJobs.keys.toList().forEach(::cancelSession)
         channel.abortActiveOperations()
         publishSummaries()
     }
 
-    private fun handleInternalEvent(slot: SessionSlot, event: AgentEvent) {
-        when (event) {
-            is AgentEvent.SubAgentUpdated -> {
-                when (event.trace.status) {
-                    io.github.jiangyulin1.dsonandr.core.model.SubAgentStatus.RUNNING -> slot.activeSubAgents += 1
-                    io.github.jiangyulin1.dsonandr.core.model.SubAgentStatus.COMPLETED,
-                    io.github.jiangyulin1.dsonandr.core.model.SubAgentStatus.FAILED -> {
-                        slot.activeSubAgents = (slot.activeSubAgents - 1).coerceAtLeast(0)
-                    }
-                    else -> Unit
-                }
-                publishSummaries()
+    private suspend fun handleInternalEvent(slot: SessionSlot, event: AgentEvent) {
+        when(event) {
+            is AgentEvent.SubAgentUpdated -> slot.changes.withLock {
+                slot.traces[event.trace.taskId] = event.trace
+                slot.activeSubAgents = slot.traces.values.count { it.status in setOf(SubAgentStatus.RUNNING,SubAgentStatus.WAITING_LOCK,SubAgentStatus.WAITING_APPROVAL) }
+                persistProgress(slot)
             }
-            is AgentEvent.ApprovalRequested -> {
-                pendingApprovals.putIfAbsent(event.request.approvalId, CompletableDeferred())
-                slot.pendingApprovalId = event.request.approvalId
-                slot.state = SessionState.WAITING_APPROVAL
-                slot.updatedAt = System.currentTimeMillis()
-                publishSummaries()
-            }
+            is AgentEvent.SkillLoaded -> slot.changes.withLock { slot.skills += event.skillId; persistProgress(slot) }
+            is AgentEvent.AssistantDelta -> slot.changes.withLock { slot.assistantText += event.delta }
+            is AgentEvent.ApprovalRequested -> { approvals.register(event.request); refreshApprovalState(slot) }
+            is AgentEvent.ApprovalResolved -> { approvals.remove(event.approvalId); refreshApprovalState(slot) }
             else -> Unit
+        }
+        publishSummaries()
+    }
+
+    private suspend fun refreshApprovalState(slot: SessionSlot) {
+        slot.changes.withLock {
+            slot.pendingApprovalId = approvals.forSession(slot.id).firstOrNull()?.approvalId
+            if (slot.state !in setOf(SessionState.CANCELLED,SessionState.FAILED)) {
+                slot.state = if (slot.pendingApprovalId != null) SessionState.WAITING_APPROVAL else SessionState.RUNNING
+            }
+            slot.updatedAt = System.currentTimeMillis()
+            persist(slot)
+        }
+        publishSummaries()
+    }
+
+    private suspend fun persistProgress(slot: SessionSlot) {
+        val id = slot.assistantId
+        persist(slot,if (id == null) null else ChatMessage(id,slot.id,ChatRole.ASSISTANT,slot.assistantText,
+            loadedSkills=slot.skills.toList(),subAgentTraces=slot.traces.values.toList(),createdAt=slot.assistantCreatedAt))
+    }
+
+    private suspend fun persist(slot: SessionSlot, message: ChatMessage? = null) {
+        try { sessionPersistence.save(slot.summary(),message) }
+        catch (e: Exception) {
+            if (e is CancellationException) throw e
+            storageError.value = "本地记录保存失败，已停止当前任务"
+            throw IllegalStateException("本地记录保存失败，已停止当前任务")
         }
     }
 
-    private suspend fun updateState(slot: SessionSlot, newState: SessionState) {
-        slot.state = newState
-        slot.updatedAt = System.currentTimeMillis()
+    private suspend fun updateState(slot: SessionSlot, state: SessionState) {
+        slot.changes.withLock { slot.state=state; slot.updatedAt=System.currentTimeMillis(); persist(slot) }
         publishSummaries()
-        _events.emit(AgentEvent.StateChanged(slot.sessionId, newState))
+        eventBus.emit(AgentEvent.StateChanged(slot.id,state))
     }
 
-    private fun updateStateSyncOrPublish(slot: SessionSlot, newState: SessionState) {
-        slot.state = newState
-        slot.updatedAt = System.currentTimeMillis()
-        publishSummaries()
-    }
-
-    private fun publishSummaries() {
-        _sessionSummaries.value = sessions.values
-            .map {
-                SessionSummary(
-                    sessionId = it.sessionId,
-                    title = it.title,
-                    state = it.state,
-                    activeSubAgentCount = it.activeSubAgents,
-                    pendingApprovalId = it.pendingApprovalId,
-                    updatedAt = it.updatedAt,
-                )
+    private suspend fun finishAfterFailure(slot: SessionSlot, state: SessionState) {
+        slot.changes.withLock {
+            slot.state=state; slot.updatedAt=System.currentTimeMillis(); slot.activeSubAgents=0
+            slot.pendingApprovalId = approvals.forSession(slot.id).firstOrNull()?.approvalId
+            slot.traces.replaceAll { _, trace ->
+                if (trace.status in setOf(SubAgentStatus.COMPLETED,SubAgentStatus.FAILED)) trace
+                else trace.copy(status=SubAgentStatus.FAILED,summary="任务已中断")
             }
-            .sortedWith(
-                compareByDescending<SessionSummary> { it.pendingApprovalId != null }
-                    .thenByDescending { it.state == SessionState.RUNNING }
-                    .thenByDescending { it.updatedAt },
-            )
+            val notice = if (state == SessionState.CANCELLED) "本轮任务已取消。已执行的工具请以审计记录为准。" else "本轮任务失败。已执行的工具请以审计记录为准。"
+            val id = slot.assistantId
+            if (id != null) {
+                val existing = slot.history.firstOrNull { it.id == id }
+                val content = (existing?.content ?: slot.assistantText).let { if (it.isBlank()) notice else "$it\n\n$notice" }
+                val interrupted = ChatMessage(id,slot.id,ChatRole.ASSISTANT,content,loadedSkills=slot.skills.toList(),
+                    subAgentTraces=slot.traces.values.toList(),createdAt=slot.assistantCreatedAt)
+                runCatching { persist(slot,interrupted) }
+                slot.history.removeAll { it.id == id }
+                slot.history += interrupted
+            } else runCatching { persist(slot) }
+        }
+        publishSummaries()
+        eventBus.emit(AgentEvent.StateChanged(slot.id,state))
+    }
+
+    @Synchronized private fun publishSummaries() {
+        summaries.value = sessions.values.map { it.summary() }.sortedWith(
+            compareByDescending<SessionSummary> { it.pendingApprovalId != null }
+                .thenByDescending { it.state == SessionState.RUNNING }
+                .thenByDescending { it.updatedAt })
     }
 }

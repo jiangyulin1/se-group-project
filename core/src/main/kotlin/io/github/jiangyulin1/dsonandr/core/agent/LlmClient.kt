@@ -80,6 +80,7 @@ class OpenAiCompatLlmClient(
         messages: List<LlmMessage>,
         tools: List<ToolSchema>,
     ): Flow<LlmStreamEvent> = flow {
+        io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint.origin(profile.baseUrl)
         val endpoint = normalizeCompletionsUrl(profile.baseUrl)
         val bodyBytes = buildRequestPayload(profile.modelId, messages, tools, stream = true)
             .toString()
@@ -92,6 +93,7 @@ class OpenAiCompatLlmClient(
             doInput = true
             doOutput = true
             useCaches = false
+            instanceFollowRedirects = false
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("Accept", "text/event-stream")
             if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
@@ -103,7 +105,7 @@ class OpenAiCompatLlmClient(
             if (statusCode !in 200..299) {
                 val errStream = conn.errorStream ?: conn.inputStream
                 val errBody = errStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-                throw IllegalStateException("LLM HTTP $statusCode: ${errBody.take(300)}")
+                throw IllegalStateException("LLM HTTP $statusCode，请检查模型服务和配置")
             }
 
             val contentBuilder = StringBuilder()
@@ -147,6 +149,7 @@ class OpenAiCompatLlmClient(
             val start = System.currentTimeMillis()
             var conn: HttpURLConnection? = null
             try {
+                io.github.jiangyulin1.dsonandr.core.model.ModelEndpoint.origin(profile.baseUrl)
                 val endpoint = normalizeCompletionsUrl(profile.baseUrl)
                 val probeTool = ToolSchema(
                     name = "ping_probe",
@@ -171,6 +174,7 @@ class OpenAiCompatLlmClient(
                     doInput = true
                     doOutput = true
                     useCaches = false
+                    instanceFollowRedirects = false
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer $apiKey")
                 }
@@ -197,7 +201,7 @@ class OpenAiCompatLlmClient(
                         httpStatus = statusCode,
                         latencyMs = latency,
                         supportsToolCalling = false,
-                        message = "HTTP $statusCode: ${respBody.take(200)}",
+                        message = "HTTP $statusCode，请检查模型服务和配置",
                     )
                 }
             } catch (e: Exception) {
@@ -206,7 +210,7 @@ class OpenAiCompatLlmClient(
                     httpStatus = -1,
                     latencyMs = System.currentTimeMillis() - start,
                     supportsToolCalling = false,
-                    message = e.message ?: "连接异常",
+                    message = "连接异常，请检查服务地址和网络",
                 )
             } finally {
                 conn?.disconnect()

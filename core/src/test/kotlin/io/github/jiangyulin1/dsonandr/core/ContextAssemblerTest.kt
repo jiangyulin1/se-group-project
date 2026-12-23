@@ -110,7 +110,8 @@ class ContextAssemblerTest {
         val loader = SkillLoader().apply { registerMarkdown(permMd) }
         val cache = InMemoryDecisionCacheStore()
         val intent = "检查后台权限"
-        val sig = "api=35|uid=2000|mentions=0"
+        val assembler = ContextAssembler(loader, cache)
+        val sig = assembler.contextSignature(prerequisite,emptyList(),emptyList(),null)
         val key = DecisionCacheStore.computeKey(intent, sig)
         cache.put(
             CachedToolDecision(
@@ -123,7 +124,6 @@ class ContextAssemblerTest {
             ),
         )
 
-        val assembler = ContextAssembler(loader, cache)
         val assembled = assembler.assemble(prerequisite, emptyList(), intent, emptyList(), null)
         val hint = assertNotNull(assembled.cacheHint)
         assertEquals(2, hint.hitCount)

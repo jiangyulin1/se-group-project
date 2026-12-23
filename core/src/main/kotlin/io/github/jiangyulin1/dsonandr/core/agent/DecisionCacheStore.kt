@@ -19,6 +19,7 @@ interface DecisionCacheStore {
     suspend fun lookup(cacheKey: String, nowMs: Long = System.currentTimeMillis()): CachedToolDecision?
     suspend fun put(entry: CachedToolDecision)
     suspend fun evictExpired(nowMs: Long = System.currentTimeMillis())
+    suspend fun clear() {}
 
     companion object {
         fun computeKey(normalizedIntent: String, contextSignature: String): String {
@@ -33,14 +34,11 @@ class InMemoryDecisionCacheStore : DecisionCacheStore {
     private val map = ConcurrentHashMap<String, CachedToolDecision>()
 
     override suspend fun lookup(cacheKey: String, nowMs: Long): CachedToolDecision? {
-        val item = map[cacheKey] ?: return null
-        if (item.expiresAt <= nowMs) {
-            map.remove(cacheKey)
-            return null
+        var result: CachedToolDecision? = null
+        map.computeIfPresent(cacheKey) { _, item ->
+            if (item.expiresAt <= nowMs) null else item.copy(hitCount=item.hitCount+1).also { result=it }
         }
-        val updated = item.copy(hitCount = item.hitCount + 1)
-        map[cacheKey] = updated
-        return updated
+        return result
     }
 
     override suspend fun put(entry: CachedToolDecision) {
@@ -50,4 +48,6 @@ class InMemoryDecisionCacheStore : DecisionCacheStore {
     override suspend fun evictExpired(nowMs: Long) {
         map.entries.removeIf { it.value.expiresAt <= nowMs }
     }
+
+    override suspend fun clear() { map.clear() }
 }

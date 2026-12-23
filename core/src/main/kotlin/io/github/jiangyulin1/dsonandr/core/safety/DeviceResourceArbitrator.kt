@@ -39,7 +39,8 @@ class DeviceResourceArbitrator {
     }
 
     suspend fun <T> withPackageWriteLock(packageName: String, block: suspend () -> T): T {
-        val lock = packageWriteLocks.computeIfAbsent(packageName) { Mutex() }
+        val key = if (packageName.startsWith('/')) "_filesystem_" else packageName
+        val lock = packageWriteLocks.computeIfAbsent(key) { Mutex() }
         return lock.withLock { block() }
     }
 

@@ -3,6 +3,8 @@ package io.github.jiangyulin1.dsonandr.core.safety
 import io.github.jiangyulin1.dsonandr.core.channel.PrivilegedChannel
 import io.github.jiangyulin1.dsonandr.core.model.AuditStatus
 import io.github.jiangyulin1.dsonandr.core.model.ToolResult
+import io.github.jiangyulin1.dsonandr.core.model.PathInspection
+import io.github.jiangyulin1.dsonandr.core.model.contentDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -15,12 +17,17 @@ data class RollbackPlan(
     val parameter: String = "",
     val previous: String,
     val backupPath: String? = null,
+    val expectedAfter: String? = null,
+    val previousContentHash: String? = null,
 )
 
 data class PreparedMutation(
     val beforeStateJson: String,
     val rollbackActionJson: String? = null,
     val arguments: JsonObject,
+    val preview: String? = null,
+    val inspection: PathInspection? = null,
+    val recursiveInspection: Boolean = false,
 )
 
 /** Collect state inside the same resource lock used for execution and recovery. */
@@ -33,31 +40,45 @@ class MutationAudit(private val channel: PrivilegedChannel) {
             require(Regex("[A-Za-z0-9_.:]+").matches(value)) { "无效的包名或权限标识" }
             return value
         }
+        if (toolName == "file_delete") {
+            val state = channel.inspectPathJson(arg("path"), recursive = true)
+            check(state.ok && state.exists) { "无法生成完整待删清单，请检查权限或缩小范围后重试" }
+            return PreparedMutation(json.encodeToString(state), arguments = args, inspection = state, recursiveInspection = true,
+                preview = "待删目标：${state.path}\n总字节数：${state.sizeBytes}\n清单：\n" +
+                    state.entries.joinToString("\n") { "${it.path} (${it.kind}, ${it.sizeBytes} bytes)" })
+        }
+        val fileState = if (toolName == "file_patch_apply") channel.inspectPathJson(arg("path"), includeContent = true) else null
         val plan = when (toolName) {
             "app_op_set" -> {
                 val target = identifier(arg("package_name"))
                 val op = identifier(arg("op"))
                 require(arg("mode") in setOf("allow", "ignore", "deny", "default"))
-                RollbackPlan(toolName, target, op, readAppOp(target, op))
+                RollbackPlan(toolName, target, op, readAppOp(target, op), expectedAfter = arg("mode"))
             }
             "app_perm_set" -> {
                 val target = identifier(arg("package_name"))
                 val permission = identifier(arg("permission"))
                 require(args["grant"]?.jsonPrimitive?.booleanOrNull != null)
-                RollbackPlan(toolName, target, permission, readPermission(target, permission))
+                RollbackPlan(toolName, target, permission, readPermission(target, permission),
+                    expectedAfter = if (args["grant"]!!.jsonPrimitive.boolean) "granted" else "denied")
             }
             "app_toggle_enabled" -> {
                 val target = identifier(arg("package_name"))
                 require(args["enabled"]?.jsonPrimitive?.booleanOrNull != null)
-                RollbackPlan(toolName, target, previous = readEnabled(target))
+                RollbackPlan(toolName, target, previous = readEnabled(target),
+                    expectedAfter = if (args["enabled"]!!.jsonPrimitive.boolean) "1" else "3")
             }
             "file_patch_apply" -> {
                 val target = arg("path")
                 require(target.startsWith("/") && '\u0000' !in target)
-                val existed = fileExists(target)
+                val state = requireNotNull(fileState)
+                check(state.ok && !state.isDirectory && (!state.exists || state.content != null)) { "无法读取完整原文，已停止配置修改" }
+                val newContent = arg("new_content")
+                require(newContent.toByteArray().size <= 65_536) { "配置内容超过 64 KiB，请缩小修改范围" }
                 // One backup per change; repeated edits must not overwrite older snapshots.
-                RollbackPlan(toolName, target, previous = existed.toString(),
-                    backupPath = target + ".bak_" + UUID.randomUUID().toString())
+                RollbackPlan(toolName, target, previous = state.exists.toString(),
+                    backupPath = target + ".bak_" + UUID.randomUUID().toString(),
+                    expectedAfter = contentDigest(newContent.toByteArray()), previousContentHash = state.contentSha256)
             }
             else -> return PreparedMutation(
                 buildJsonObject {
@@ -69,16 +90,66 @@ class MutationAudit(private val channel: PrivilegedChannel) {
             )
         }
         val actualArgs = if (toolName == "file_patch_apply") {
-            JsonObject(args + ("_backup_path" to JsonPrimitive(plan.backupPath)))
+            JsonObject(args + ("_backup_path" to JsonPrimitive(plan.backupPath)) +
+                ("_expected_revision" to JsonPrimitive(requireNotNull(fileState).revision)))
         } else args
         return PreparedMutation(
-            beforeStateJson = json.encodeToString(plan),
+            beforeStateJson = if (fileState != null) json.encodeToString(fileState) else json.encodeToString(plan),
             rollbackActionJson = json.encodeToString(plan),
             arguments = actualArgs,
+            inspection = fileState,
+            preview = fileState?.let { unifiedDiff(it.content.orEmpty(), arg("new_content")) },
         )
     }
 
+    suspend fun unchanged(prepared: PreparedMutation): Boolean {
+        prepared.inspection?.let {
+            val current = channel.inspectPathJson(it.path, includeContent = !prepared.recursiveInspection, recursive = prepared.recursiveInspection)
+            return current.ok && current.revision == it.revision
+        }
+        val plan = prepared.rollbackActionJson?.let { json.decodeFromString<RollbackPlan>(it) } ?: return true
+        return observedValue(plan) == plan.previous
+    }
+
+    suspend fun matchesExpected(plan: RollbackPlan): Boolean = plan.expectedAfter?.let { observedValue(plan) == it } ?: false
+
+    suspend fun matchesPrevious(plan: RollbackPlan): Boolean = if (plan.toolName == "file_patch_apply") {
+        val state = channel.inspectPathJson(plan.target, includeContent = true)
+        state.ok && if (plan.previous == "false") !state.exists else state.exists && state.contentSha256 == plan.previousContentHash
+    } else observedValue(plan) == plan.previous
+
+    private suspend fun observedValue(plan: RollbackPlan): String = when (plan.toolName) {
+        "app_op_set" -> readAppOp(plan.target, plan.parameter)
+        "app_perm_set" -> readPermission(plan.target, plan.parameter)
+        "app_toggle_enabled" -> readEnabled(plan.target)
+        "file_patch_apply" -> {
+            val current = channel.inspectPathJson(plan.target, includeContent = true)
+            check(current.ok)
+            if (!current.exists) "absent" else requireNotNull(current.contentSha256)
+        }
+        else -> error("该操作无法校验当前状态")
+    }
+
+    private fun unifiedDiff(before: String, after: String): String {
+        val old = before.split('\n'); val fresh = after.split('\n')
+        var prefix = 0
+        while (prefix < minOf(old.size, fresh.size) && old[prefix] == fresh[prefix]) prefix++
+        var suffix = 0
+        while (suffix < minOf(old.size, fresh.size) - prefix && old[old.lastIndex - suffix] == fresh[fresh.lastIndex - suffix]) suffix++
+        if (before == after) return "文件内容没有变化"
+        return buildString {
+            appendLine("--- 当前设备原文"); appendLine("+++ 将要写入的内容")
+            appendLine("@@ -${prefix + 1},${old.size - prefix - suffix} +${prefix + 1},${fresh.size - prefix - suffix} @@")
+            old.subList(prefix, old.size - suffix).forEach { appendLine("-$it") }
+            fresh.subList(prefix, fresh.size - suffix).forEach { appendLine("+$it") }
+        }
+    }
+
     suspend fun restore(plan: RollbackPlan): Boolean {
+        if (plan.toolName == "file_patch_apply" && plan.previous == "true") {
+            val backup = channel.inspectPathJson(requireNotNull(plan.backupPath), includeContent = true)
+            if (!backup.ok || !backup.exists || plan.previousContentHash == null || backup.contentSha256 != plan.previousContentHash) return false
+        }
         val target = quote(plan.target)
         val parameter = quote(plan.parameter)
         val command = when (plan.toolName) {
@@ -114,7 +185,7 @@ class MutationAudit(private val channel: PrivilegedChannel) {
             "app_op_set" -> readAppOp(plan.target, plan.parameter) == plan.previous
             "app_perm_set" -> readPermission(plan.target, plan.parameter) == plan.previous
             "app_toggle_enabled" -> readEnabled(plan.target) == plan.previous
-            else -> true // file commands above include existence/byte verification
+            else -> matchesPrevious(plan)
         }
     }
 
@@ -161,6 +232,9 @@ class AuditRecoveryService(
     private val store: AuditSnapshotStore,
     private val channel: PrivilegedChannel,
     private val arbitrator: DeviceResourceArbitrator,
+    private val onMutationStart: suspend () -> Unit = {},
+    private val onMutationEnd: suspend () -> Unit = {},
+    private val policyProvider: suspend () -> BlacklistPolicy = { BlacklistPolicy() },
 ) {
     suspend fun rollback(snapshotId: String): ToolResult {
         val initial = store.getById(snapshotId)
@@ -168,17 +242,36 @@ class AuditRecoveryService(
         return arbitrator.withPackageWriteLock(initial.targetEntity) {
             val record = store.getById(snapshotId)
                 ?: return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_MISSING", "审计记录不存在")
-            if (record.status != AuditStatus.APPLIED || record.rollbackActionJson == null) {
+            if (record.status !in setOf(AuditStatus.APPLIED, AuditStatus.UNKNOWN) || record.rollbackActionJson == null) {
                 return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_UNAVAILABLE", "此记录没有可用的恢复快照")
             }
             try {
                 val plan = Json.decodeFromString<RollbackPlan>(record.rollbackActionJson)
                 check(plan.target == record.targetEntity && plan.toolName == record.toolName)
-                check(!BlacklistPolicy().isTargetForbidden(plan.target, true))
-                if (!MutationAudit(channel).restore(plan)) {
+                check(!policyProvider().isTargetForbidden(plan.target, true))
+                if (plan.target.startsWith('/')) {
+                    val resolved = channel.resolvePathJson(plan.target)
+                    check(resolved.ok && resolved.stdout == plan.target) { "目标路径指向已变化，无法自动恢复" }
+                }
+                val mutation = MutationAudit(channel)
+                val alreadyRestored = mutation.matchesPrevious(plan)
+                if (!alreadyRestored && !mutation.matchesExpected(plan)) {
+                    return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_CONFLICT", "当前状态已不同于该次变更结果，已停止恢复以保护后续修改")
+                }
+                val restored = if (alreadyRestored) true else {
+                    onMutationStart()
+                    try { mutation.restore(plan) }
+                    finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { onMutationEnd() } }
+                }
+                if (!restored) {
                     return@withPackageWriteLock ToolResult(false, "ERR_ROLLBACK_FAILED", "恢复或校验失败，未标记为已回滚")
                 }
-                store.updateStatus(snapshotId, AuditStatus.ROLLED_BACK)
+                val previousOutcome = record.afterStateJson?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() }
+                store.updateStatus(snapshotId, AuditStatus.ROLLED_BACK, buildJsonObject {
+                    if (previousOutcome is JsonObject) previousOutcome.forEach { (key, value) -> put(key,value) }
+                    else previousOutcome?.let { put("execution",it) }
+                    put("rollbackVerified",true); put("rolledBackAt",System.currentTimeMillis()); put("alreadyRestored",alreadyRestored)
+                }.toString())
                 ToolResult(true, message = "已恢复并验证原始状态", snapshotId = snapshotId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

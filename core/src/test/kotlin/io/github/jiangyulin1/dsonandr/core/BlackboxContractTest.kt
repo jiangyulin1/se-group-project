@@ -79,7 +79,7 @@ class BlackboxContractTest {
 
         val validBoundary = rawShell.execute(
             buildJsonObject {
-                put("command", "a".repeat(2048))
+                put("command", "getprop " + "a".repeat(2040))
                 put("timeout_ms", 500)
             },
             channel,

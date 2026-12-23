@@ -73,7 +73,9 @@ class SubAgent(
             ),
         )
 
-        val skillText = skillLoader.getById(boundSkillId)?.markdownBody.orEmpty()
+        val boundSkill = skillLoader.getById(boundSkillId)
+        boundSkill?.let { env.emitEvent(AgentEvent.SkillLoaded(env.sessionId,it.id,it.title)) }
+        val skillText = boundSkill?.markdownBody.orEmpty()
         val sysPrompt = buildString {
             appendLine("你是专用子智能体 ${role.displayName}。")
             appendLine("设备前提: ${env.prerequisite.deviceModel}, API=${env.prerequisite.androidApiLevel}, Shizuku UID=${env.prerequisite.channelStatus.uid}")
@@ -209,6 +211,7 @@ class CoordinatorAgent(
             explicitSlashCmd = explicitSlashCmd,
             maxContextTurns = env.profile.maxContextTurns,
             extraActiveSkillIds = loadedSkillIds,
+            modelSignature = "${env.profile.id}|${env.profile.baseUrl}|${env.profile.modelId}",
         )
         assembled.activatedSkills.forEach { s ->
             loadedSkillIds.add(s.id)
@@ -218,6 +221,8 @@ class CoordinatorAgent(
         val conversation = assembled.messages.toMutableList()
         val allSchemas = listOf(metaLoadSkillSchema, metaDelegateSchema) + toolRegistry.schemasFor()
         var finalReply = ""
+        val successfulReadTools = mutableListOf<String>()
+        var cachePlan = true
 
         for (step in 1..maxSteps) {
             var completed: LlmMessage? = null
@@ -239,9 +244,11 @@ class CoordinatorAgent(
             for (tc in msg.toolCalls) {
                 val toolOutputText = when (tc.name) {
                     "load_skill" -> handleLoadSkill(tc, loadedSkillIds, env)
-                    "delegate_subagents" -> handleDelegateSubAgents(tc, env)
+                    "delegate_subagents" -> { cachePlan=false; handleDelegateSubAgents(tc, env) }
                     else -> {
                         val res = gateway.runToolCall(tc, env)
+                        if (toolRegistry.get(tc.name)?.riskLevel != io.github.jiangyulin1.dsonandr.core.model.RiskLevel.LOW) cachePlan=false
+                        if (res.ok && toolRegistry.get(tc.name)?.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.LOW) successfulReadTools += tc.name
                         """{"ok":${res.ok},"error_code":${res.errorCode?.let { "\"$it\"" } ?: "null"},"snapshot_id":${res.snapshotId?.let { "\"$it\"" } ?: "null"},"message":${Json.encodeToString(kotlinx.serialization.serializer<String>(), res.message)}}"""
                     }
                 }
@@ -254,6 +261,7 @@ class CoordinatorAgent(
                 )
             }
         }
+        if (cachePlan) contextAssembler.rememberPlan(assembled,userPrompt,successfulReadTools)
         return finalReply.ifBlank { "任务已执行结束。" }
     }
 

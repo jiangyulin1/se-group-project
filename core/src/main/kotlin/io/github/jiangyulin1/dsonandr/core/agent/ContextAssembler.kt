@@ -5,11 +5,21 @@ import io.github.jiangyulin1.dsonandr.core.model.ChatRole
 import io.github.jiangyulin1.dsonandr.core.model.DevicePrerequisite
 import io.github.jiangyulin1.dsonandr.core.model.MentionEntity
 import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
+import io.github.jiangyulin1.dsonandr.core.model.ToolResult
+import io.github.jiangyulin1.dsonandr.core.model.contentDigest
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class AssembledContext(
     val messages: List<LlmMessage>,
     val activatedSkills: List<SkillSpec>,
     val cacheHint: CachedToolDecision? = null,
+    val cacheKey: String = "",
+    val contextSignature: String = "",
+    val generation: Long = 0,
 )
 
 /**
@@ -23,7 +33,13 @@ class ContextAssembler(
     private val skillLoader: SkillLoader,
     private val decisionCache: DecisionCacheStore = InMemoryDecisionCacheStore(),
     private val maxToolOutputChars: Int = 4000,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val cacheChanges = Mutex()
+    private var mutationGeneration = 0L
+    private var activeMutations = 0
+    private val cacheableTools = setOf("file_list","file_stat_storage","app_perm_inspect","debug_meminfo")
+    @Serializable private data class ReadObservation(val result: ToolResult, val collectedAt: Long)
 
     suspend fun assemble(
         prerequisite: DevicePrerequisite,
@@ -33,15 +49,17 @@ class ContextAssembler(
         explicitSlashCmd: String?,
         maxContextTurns: Int = 12,
         extraActiveSkillIds: Set<String> = emptySet(),
+        modelSignature: String = "",
     ): AssembledContext {
         val routedSkills = skillLoader.matchSkills(userPrompt, mentions, explicitSlashCmd)
         val extraSkills = extraActiveSkillIds.mapNotNull { skillLoader.getById(it) }
         val activeSkills = (routedSkills + extraSkills).distinctBy { it.id }
 
         val normalizedIntent = userPrompt.trim().lowercase()
-        val sig = "api=${prerequisite.androidApiLevel}|uid=${prerequisite.channelStatus.uid}|mentions=${mentions.size}"
+        val sig = contextSignature(prerequisite,history,mentions,explicitSlashCmd,maxContextTurns,modelSignature)
         val cacheKey = DecisionCacheStore.computeKey(normalizedIntent, sig)
-        val cacheHit = decisionCache.lookup(cacheKey)
+        decisionCache.evictExpired(clock())
+        val cacheHit = decisionCache.lookup(cacheKey,clock())
 
         val systemPrompt = buildSystemPrompt(prerequisite, activeSkills, cacheHit)
         val messages = mutableListOf(LlmMessage(role = "system", content = systemPrompt))
@@ -66,7 +84,8 @@ class ContextAssembler(
                 ChatRole.ASSISTANT -> "assistant"
                 ChatRole.SYSTEM_NOTICE -> "system"
             }
-            messages.add(LlmMessage(role = role, content = msg.content))
+            val content = if (msg.role == ChatRole.USER) formatUserInputWithMentions(msg.content,msg.mentions) else msg.content
+            messages.add(LlmMessage(role = role, content = content))
         }
 
         val currentUserText = formatUserInputWithMentions(userPrompt, mentions)
@@ -76,8 +95,56 @@ class ContextAssembler(
             messages = messages,
             activatedSkills = activeSkills,
             cacheHint = cacheHit,
+            cacheKey = cacheKey,
+            contextSignature = sig,
+            generation = cacheGeneration(),
         )
     }
+
+    fun contextSignature(prerequisite: DevicePrerequisite, history: List<ChatMessage>, mentions: List<MentionEntity>,
+        explicitSlashCmd: String?, maxContextTurns: Int = 12, modelSignature: String = ""): String = contentDigest(buildString {
+        append(Json.encodeToString(prerequisite)); append('|'); append(modelSignature)
+        append('|'); append(Json.encodeToString(mentions)); append('|'); append(explicitSlashCmd)
+        append('|'); append(maxContextTurns); append('|'); append(Json.encodeToString(history.takeLast(maxContextTurns.coerceAtLeast(1)*2)))
+        append('|'); append(Json.encodeToString(skillLoader.allEnabled().sortedBy { it.id }))
+    }.toByteArray())
+
+    suspend fun rememberPlan(assembled: AssembledContext, userPrompt: String, successfulReadTools: List<String>) = cacheChanges.withLock {
+        val tools = successfulReadTools.filter { it in cacheableTools }.distinct()
+        if (tools.isNotEmpty() && activeMutations == 0 && assembled.generation == mutationGeneration) decisionCache.put(CachedToolDecision(assembled.cacheKey,
+            contentDigest(userPrompt.trim().lowercase().toByteArray()),assembled.contextSignature,
+            "历史成功只读工具顺序："+tools.joinToString(" -> "),0,clock()+60_000L))
+    }
+
+    suspend fun cacheGeneration(): Long = cacheChanges.withLock { mutationGeneration }
+
+    private fun observationSignature(toolName: String, arguments: JsonObject, env: AgentRunEnv): String = contentDigest(
+        (Json.encodeToString(env.prerequisite)+"|${env.profile.id}|${env.profile.baseUrl}|${env.profile.modelId}|$toolName|"+
+            JsonObject(arguments.toSortedMap()).toString()).toByteArray())
+
+    suspend fun cachedObservation(toolName: String, args: JsonObject, env: AgentRunEnv): ToolResult? = cacheChanges.withLock {
+        if (toolName !in cacheableTools || activeMutations > 0) return@withLock null
+        val signature=observationSignature(toolName,args,env)
+        val entry=decisionCache.lookup(DecisionCacheStore.computeKey("observation:$toolName",signature),clock()) ?: return@withLock null
+        val observation=runCatching { Json.decodeFromString<ReadObservation>(entry.toolPlanSummary) }.getOrNull() ?: return@withLock null
+        observation.result.copy(message="[短时缓存，距采集约 ${((clock()-observation.collectedAt).coerceAtLeast(0L))/1000} 秒，需要最新状态时应重新核验]\n"+observation.result.message,
+            data=buildJsonObject { put("cached",true); put("collectedAt",observation.collectedAt) })
+    }
+
+    suspend fun rememberObservation(toolName: String, args: JsonObject, env: AgentRunEnv, result: ToolResult, generation: Long) = cacheChanges.withLock {
+        if (!result.ok || toolName !in cacheableTools || generation != mutationGeneration || activeMutations > 0) return@withLock
+        val signature=observationSignature(toolName,args,env)
+        val (message,truncated)=truncateToolOutput(result.message)
+        decisionCache.evictExpired(clock())
+        decisionCache.put(CachedToolDecision(DecisionCacheStore.computeKey("observation:$toolName",signature),toolName,signature,
+            Json.encodeToString(ReadObservation(result.copy(message=message,truncated=truncated),clock())),0,clock()+5_000L))
+    }
+
+    suspend fun beginMutation() = cacheChanges.withLock {
+        activeMutations++; mutationGeneration++
+        try { decisionCache.clear() } catch (e: Exception) { activeMutations--; throw e }
+    }
+    suspend fun endMutation() = cacheChanges.withLock { activeMutations=(activeMutations-1).coerceAtLeast(0); mutationGeneration++; decisionCache.clear() }
 
     fun truncateToolOutput(raw: String, limit: Int = maxToolOutputChars): Pair<String, Boolean> {
         if (raw.length <= limit) return raw to false

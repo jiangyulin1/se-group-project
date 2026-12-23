@@ -5,6 +5,17 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val releaseVersionName = providers.gradleProperty("releaseVersionName").orElse("1.0.3-dev").get()
+val releaseVersionCode = providers.gradleProperty("releaseVersionCode").orElse("10300").get().toInt()
+require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?").matches(releaseVersionName)) { "版本名称格式无效" }
+require(releaseVersionCode in 1..2_100_000_000) { "版本号超出 Android 支持范围" }
+val signingPath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+val signingPassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+val signingAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+val signingKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+val signingValues = listOf(signingPath,signingPassword,signingAlias,signingKeyPassword)
+require(signingValues.all { it.isNullOrBlank() } || signingValues.all { !it.isNullOrBlank() }) { "发行签名环境变量不完整" }
+
 android {
     namespace = "io.github.jiangyulin1.dsonandr"
     compileSdk = 35
@@ -13,13 +24,21 @@ android {
         applicationId = "io.github.jiangyulin1.dsonandr"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.4.0-dev"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
+    }
+
+    if (!signingPath.isNullOrBlank()) signingConfigs.create("release") {
+        storeFile = file(signingPath)
+        storePassword = signingPassword
+        keyAlias = signingAlias
+        keyPassword = signingKeyPassword
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (!signingPath.isNullOrBlank()) signingConfig = signingConfigs.getByName("release")
         }
     }
 
