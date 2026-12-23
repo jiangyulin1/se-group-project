@@ -3,19 +3,17 @@ package io.github.jiangyulin1.dsonandr.channel
 import android.os.Process
 import io.github.jiangyulin1.dsonandr.IPrivilegedDaemon
 import io.github.jiangyulin1.dsonandr.core.model.ShellResult
-import io.github.jiangyulin1.dsonandr.core.model.UiNode
 import io.github.jiangyulin1.dsonandr.core.model.UiNodeTree
+import io.github.jiangyulin1.dsonandr.core.safety.BlacklistPolicy
+import io.github.jiangyulin1.dsonandr.core.safety.ShellArguments
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.io.StringReader
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -28,6 +26,8 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
 
     private val json = Json { encodeDefaults = true }
     private val activeProcesses = ConcurrentHashMap.newKeySet<java.lang.Process>()
+    private val abortEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val fileMutationLock = Any()
 
     override fun probeIdentity(): String {
         val uid = Process.myUid()
@@ -47,6 +47,18 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
         val safeCap = maxOutputBytes.coerceIn(1024, 131_072)
         return json.encodeToString(runShell(command, safeTimeout, safeCap))
     }
+
+    override fun resolvePathJson(path: String): String = try {
+        ShellArguments.path(path)
+        val canonical = File(path).canonicalPath
+        check(!BlacklistPolicy().isTargetForbidden(canonical, true))
+        json.encodeToString(ShellResult(true, 0, canonical))
+    } catch (_: Exception) {
+        json.encodeToString(ShellResult(false, 1, errorCode = "ERR_SAFETY_BLOCKED_PATH", stderr = "无法确认目标路径安全"))
+    }
+
+    override fun inspectPathJson(path: String, includeContent: Boolean, recursive: Boolean): String =
+        json.encodeToString(PathInspector.inspect(path, includeContent, recursive))
 
     override fun listDirectoryJson(path: String, maxEntries: Int, sortBySize: Boolean): String {
         val dir = File(path)
@@ -140,33 +152,44 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
     }
 
     override fun writeFileWithBackupJson(targetPath: String, newContentUtf8: String, backupPath: String): String {
-        return try {
-            val target = File(targetPath)
-            val backup = File(backupPath)
-            target.parentFile?.mkdirs()
-            if (target.exists()) {
-                target.copyTo(backup, overwrite = true)
-            }
-            val tmp = File("${targetPath}.tmp_${System.currentTimeMillis()}")
-            tmp.writeText(newContentUtf8, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(newContentUtf8, Charsets.UTF_8)
-                tmp.delete()
-            }
-            val out = buildJsonObject {
-                put("written", target.absolutePath)
-                put("backup", backup.absolutePath)
-                put("bytes", newContentUtf8.toByteArray(Charsets.UTF_8).size)
-            }
-            json.encodeToString(ShellResult(ok = true, exitCode = 0, stdout = out.toString()))
-        } catch (e: Exception) {
-            json.encodeToString(
-                ShellResult(ok = false, exitCode = 1, stderr = e.message ?: "写回失败", errorCode = "ERR_FILE_WRITE"),
-            )
+        return json.encodeToString(ShellResult(false,1,stderr="写入缺少已确认的文件版本",errorCode="ERR_MISSING_PREVIEW"))
+    }
+
+    override fun writeFileWithBackupCheckedJson(targetPath: String, newContentUtf8: String, backupPath: String, expectedRevision: String): String {
+        val epoch = abortEpoch.get()
+        return synchronized(fileMutationLock) {
+            var temporary: File? = null
+            try {
+                check(epoch == abortEpoch.get())
+                val original = PathInspector.inspect(targetPath,true,false)
+                check(original.ok && original.revision == expectedRevision && original.path == targetPath)
+                require(newContentUtf8.toByteArray().size <= 65_536)
+                val target = File(targetPath)
+                val backup = File(backupPath)
+                require(backup.canonicalPath == backupPath && backup.parentFile == target.parentFile && backupPath.startsWith(targetPath + ".bak_"))
+                check(!backup.exists())
+                target.parentFile?.mkdirs()
+                if (original.exists) {
+                    java.nio.file.Files.copy(target.toPath(),backup.toPath())
+                    check(PathInspector.inspect(backupPath,true,false).contentSha256 == original.contentSha256)
+                }
+                val tmp = File(target.parentFile, target.name + ".tmp_" + java.util.UUID.randomUUID())
+                temporary = tmp
+                tmp.writeText(newContentUtf8,Charsets.UTF_8)
+                check(epoch == abortEpoch.get())
+                check(PathInspector.inspect(targetPath,true,false).revision == expectedRevision)
+                check(tmp.renameTo(target)) { "文件系统未完成原子替换，原文件未作覆盖写入" }
+                json.encodeToString(ShellResult(true,0,buildJsonObject {
+                    put("written",targetPath); put("backup",if (original.exists) backupPath else ""); put("bytes",newContentUtf8.toByteArray().size)
+                }.toString()))
+            } catch (_: Exception) {
+                json.encodeToString(ShellResult(false,1,stderr="写入失败或预览版本已失效，请核对目标状态",errorCode="ERR_CHECKED_WRITE_FAILED"))
+            } finally { temporary?.delete() }
         }
     }
 
     override fun abortActiveOperations() {
+        abortEpoch.incrementAndGet()
         activeProcesses.forEach { proc ->
             runCatching { proc.destroyForcibly() }
         }
@@ -262,71 +285,5 @@ class ShizukuUserService : IPrivilegedDaemon.Stub() {
         return output.toByteArray()
     }
 
-    private fun parseUiXml(xml: String): UiNodeTree {
-        val nodes = mutableListOf<UiNode>()
-        var pkgName: String? = null
-        var sensitive = false
-        val boundsRegex = Regex("""\[(\d+),(\d+)]\[(\d+),(\d+)]""")
-        val sensitiveKeywords = listOf("密码", "验证码", "支付密码", "安全码", "cvv", "password")
-
-        runCatching {
-            val parser = XmlPullParserFactory.newInstance().newPullParser()
-            parser.setInput(StringReader(xml))
-            var event = parser.eventType
-            var seq = 1
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "node") {
-                    val pkg = parser.getAttributeValue(null, "package")
-                    if (pkgName == null && !pkg.isNullOrBlank()) pkgName = pkg
-                    val text = parser.getAttributeValue(null, "text").orEmpty()
-                    val desc = parser.getAttributeValue(null, "content-desc").orEmpty()
-                    val resId = parser.getAttributeValue(null, "resource-id")
-                    val clazz = parser.getAttributeValue(null, "class").orEmpty()
-                    val clickable = parser.getAttributeValue(null, "clickable") == "true"
-                    val editable = clazz.contains("EditText", ignoreCase = true)
-                    val isPassword = parser.getAttributeValue(null, "password") == "true"
-                    val bounds = parser.getAttributeValue(null, "bounds").orEmpty()
-
-                    val label = text.ifBlank { desc }
-                    val lowerLabel = label.lowercase()
-                    if (isPassword || sensitiveKeywords.any { it in lowerLabel }) {
-                        sensitive = true
-                    }
-
-                    if (clickable || editable || label.isNotBlank()) {
-                        val m = boundsRegex.find(bounds)
-                        if (m != null) {
-                            val cx = (m.groupValues[1].toInt() + m.groupValues[3].toInt()) / 2
-                            val cy = (m.groupValues[2].toInt() + m.groupValues[4].toInt()) / 2
-                            val role = when {
-                                editable -> "输入框"
-                                clickable -> "按钮"
-                                else -> "文本"
-                            }
-                            nodes.add(
-                                UiNode(
-                                    id = seq++,
-                                    role = role,
-                                    text = if (isPassword) "••••" else label.take(64),
-                                    resourceId = resId,
-                                    clickable = clickable,
-                                    editable = editable,
-                                    isPassword = isPassword,
-                                    centerX = cx,
-                                    centerY = cy,
-                                ),
-                            )
-                        }
-                    }
-                }
-                event = parser.next()
-            }
-        }
-        return UiNodeTree(
-            ok = true,
-            packageName = pkgName,
-            isSensitiveScreen = sensitive,
-            nodes = nodes.take(120),
-        )
-    }
+    private fun parseUiXml(xml: String): UiNodeTree = UiTreeParser.parse(xml)
 }

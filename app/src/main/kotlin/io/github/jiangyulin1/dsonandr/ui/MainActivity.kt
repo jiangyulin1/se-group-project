@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         startHostService()
         val container = (application as DsOnAndrApp).container
+        routeApprovalIntent(intent)
         setContent {
             DsOnAndrTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -26,6 +27,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeApprovalIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as DsOnAndrApp).container.consoleState.setAppForeground(true)
+    }
+
+    override fun onPause() {
+        (application as DsOnAndrApp).container.consoleState.setAppForeground(false)
+        super.onPause()
+    }
+
+    private fun routeApprovalIntent(intent: Intent?) {
+        val sessionId = intent?.getStringExtra(AgentHostService.EXTRA_SESSION_ID) ?: return
+        (application as DsOnAndrApp).container.consoleState.selectSession(sessionId)
+        intent.removeExtra(AgentHostService.EXTRA_SESSION_ID)
     }
 
     private fun startHostService() {

@@ -8,7 +8,7 @@ import io.github.jiangyulin1.dsonandr.core.model.SkillSpec
  * 支持前置 YAML 风格元数据头解析，以及基于 `/` 斜杠命令和自然语言意图的渐进式按需路由。
  */
 class SkillLoader(initialSkills: List<SkillSpec> = emptyList()) {
-    private val skills = LinkedHashMap<String, SkillSpec>()
+    private val skills = java.util.concurrent.ConcurrentHashMap<String, SkillSpec>()
 
     init {
         initialSkills.forEach { register(it) }
@@ -24,7 +24,9 @@ class SkillLoader(initialSkills: List<SkillSpec> = emptyList()) {
         return parsed
     }
 
-    fun allEnabled(): List<SkillSpec> = skills.values.filter { it.enabled }
+    fun all(): List<SkillSpec> = skills.values.sortedBy { it.id }
+
+    fun allEnabled(): List<SkillSpec> = all().filter { it.enabled }
 
     fun getById(id: String): SkillSpec? = skills[id]?.takeIf { it.enabled }
 

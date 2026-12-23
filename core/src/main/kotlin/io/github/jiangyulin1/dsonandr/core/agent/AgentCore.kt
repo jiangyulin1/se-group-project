@@ -52,91 +52,6 @@ data class AgentRunEnv(
 )
 
 /**
- * 统一工具安全执行网关：
- * 串联 SafetyGate 规则门控 -> 人工审批挂起 -> DeviceResourceArbitrator 互斥锁 -> PrivilegedChannel 执行 -> 输出截断。
- */
-class ToolExecutionGateway(
-    private val toolRegistry: ToolRegistry,
-    private val channel: PrivilegedChannel,
-    private val safetyGate: SafetyGate,
-    private val arbitrator: DeviceResourceArbitrator,
-    private val contextAssembler: ContextAssembler,
-) {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    suspend fun runToolCall(call: LlmToolCall, env: AgentRunEnv): ToolResult {
-        val tool = toolRegistry.get(call.name)
-            ?: return ToolResult(false, "ERR_UNKNOWN_TOOL", "未注册的工具: ${call.name}")
-        val args = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
-            .getOrElse { JsonObject(emptyMap()) }
-        val target = tool.extractTargetEntity(args)
-        val invocation = ToolInvocation(
-            callId = call.id,
-            toolName = tool.name,
-            arguments = args,
-            targetEntity = target,
-        )
-
-        env.emitEvent(AgentEvent.ToolStarted(env.sessionId, call.id, tool.name, target))
-
-        val gateContext = GateEvaluationContext(
-            sessionId = env.sessionId,
-            isForegroundSession = env.isForeground(),
-            sessionDomainWaivers = env.sessionWaivers.toSet(),
-        )
-        val decision = safetyGate.evaluate(tool, invocation, gateContext)
-
-        val snapshotId: String? = when (decision) {
-            is GateDecision.HardBlock -> {
-                val res = ToolResult(false, decision.errorCode, decision.reason)
-                env.emitEvent(AgentEvent.ToolFinished(env.sessionId, call.id, tool.name, res))
-                return res
-            }
-            is GateDecision.SensitiveHandoff -> {
-                val res = ToolResult(false, decision.errorCode, decision.reason)
-                env.emitEvent(AgentEvent.ToolFinished(env.sessionId, call.id, tool.name, res))
-                return res
-            }
-            GateDecision.AutoAllow -> null
-            is GateDecision.AllowWithSnapshot -> decision.snapshotId
-            is GateDecision.ConfirmRequired -> {
-                env.emitEvent(AgentEvent.ApprovalRequested(env.sessionId, decision))
-                when (env.approvalPrompter.requestApproval(decision)) {
-                    ApprovalDecision.ALLOW_ONCE -> decision.snapshotId
-                    ApprovalDecision.ALLOW_FOR_SESSION_DOMAIN -> {
-                        if (target != null) env.sessionWaivers.add("${tool.name}:$target")
-                        decision.snapshotId
-                    }
-                    ApprovalDecision.DENY, ApprovalDecision.TIMEOUT -> {
-                        safetyGate.markSnapshotOutcome(decision.snapshotId, AuditStatus.REJECTED)
-                        val res = ToolResult(false, "ERR_SAFETY_USER_DENIED", "操作已被用户拒绝或超时取消")
-                        env.emitEvent(AgentEvent.ToolFinished(env.sessionId, call.id, tool.name, res))
-                        return res
-                    }
-                }
-            }
-        }
-
-        val rawResult = arbitrator.withResourceLock(tool.lockKind, target) {
-            tool.execute(args, channel)
-        }
-        if (snapshotId != null) {
-            val status = if (rawResult.ok) AuditStatus.APPLIED else AuditStatus.FAILED
-            safetyGate.markSnapshotOutcome(snapshotId, status, rawResult.message)
-        }
-
-        val (truncatedMsg, wasTruncated) = contextAssembler.truncateToolOutput(rawResult.message)
-        val finalResult = rawResult.copy(
-            snapshotId = snapshotId,
-            message = truncatedMsg,
-            truncated = wasTruncated,
-        )
-        env.emitEvent(AgentEvent.ToolFinished(env.sessionId, call.id, tool.name, finalResult))
-        return finalResult
-    }
-}
-
-/**
  * 领域子智能体：拥有隔离上下文与受限工具白名单，完成专项子任务后向主控返回结构化结论。
  */
 class SubAgent(
@@ -158,7 +73,9 @@ class SubAgent(
             ),
         )
 
-        val skillText = skillLoader.getById(boundSkillId)?.markdownBody.orEmpty()
+        val boundSkill = skillLoader.getById(boundSkillId)
+        boundSkill?.let { env.emitEvent(AgentEvent.SkillLoaded(env.sessionId,it.id,it.title)) }
+        val skillText = boundSkill?.markdownBody.orEmpty()
         val sysPrompt = buildString {
             appendLine("你是专用子智能体 ${role.displayName}。")
             appendLine("设备前提: ${env.prerequisite.deviceModel}, API=${env.prerequisite.androidApiLevel}, Shizuku UID=${env.prerequisite.channelStatus.uid}")
@@ -294,6 +211,7 @@ class CoordinatorAgent(
             explicitSlashCmd = explicitSlashCmd,
             maxContextTurns = env.profile.maxContextTurns,
             extraActiveSkillIds = loadedSkillIds,
+            modelSignature = "${env.profile.id}|${env.profile.baseUrl}|${env.profile.modelId}",
         )
         assembled.activatedSkills.forEach { s ->
             loadedSkillIds.add(s.id)
@@ -303,6 +221,8 @@ class CoordinatorAgent(
         val conversation = assembled.messages.toMutableList()
         val allSchemas = listOf(metaLoadSkillSchema, metaDelegateSchema) + toolRegistry.schemasFor()
         var finalReply = ""
+        val successfulReadTools = mutableListOf<String>()
+        var cachePlan = true
 
         for (step in 1..maxSteps) {
             var completed: LlmMessage? = null
@@ -324,9 +244,11 @@ class CoordinatorAgent(
             for (tc in msg.toolCalls) {
                 val toolOutputText = when (tc.name) {
                     "load_skill" -> handleLoadSkill(tc, loadedSkillIds, env)
-                    "delegate_subagents" -> handleDelegateSubAgents(tc, env)
+                    "delegate_subagents" -> { cachePlan=false; handleDelegateSubAgents(tc, env) }
                     else -> {
                         val res = gateway.runToolCall(tc, env)
+                        if (toolRegistry.get(tc.name)?.riskLevel != io.github.jiangyulin1.dsonandr.core.model.RiskLevel.LOW) cachePlan=false
+                        if (res.ok && toolRegistry.get(tc.name)?.riskLevel == io.github.jiangyulin1.dsonandr.core.model.RiskLevel.LOW) successfulReadTools += tc.name
                         """{"ok":${res.ok},"error_code":${res.errorCode?.let { "\"$it\"" } ?: "null"},"snapshot_id":${res.snapshotId?.let { "\"$it\"" } ?: "null"},"message":${Json.encodeToString(kotlinx.serialization.serializer<String>(), res.message)}}"""
                     }
                 }
@@ -339,6 +261,7 @@ class CoordinatorAgent(
                 )
             }
         }
+        if (cachePlan) contextAssembler.rememberPlan(assembled,userPrompt,successfulReadTools)
         return finalReply.ifBlank { "任务已执行结束。" }
     }
 

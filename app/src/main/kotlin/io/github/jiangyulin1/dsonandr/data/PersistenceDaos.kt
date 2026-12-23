@@ -9,7 +9,25 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+interface AppSettingsDao {
+    @Query("SELECT * FROM app_settings WHERE `key` = :key")
+    suspend fun get(key: String): AppSettingEntity?
+
+    @Upsert
+    suspend fun put(setting: AppSettingEntity)
+
+    @Query("SELECT * FROM app_settings WHERE `key` LIKE 'pending_key_cleanup:%' ORDER BY updatedAt")
+    suspend fun pendingKeyCleanup(): List<AppSettingEntity>
+
+    @Query("DELETE FROM app_settings WHERE `key`=:key")
+    suspend fun delete(key: String)
+}
+
+@Dao
 interface SessionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(session: SessionEntity)
+
     @Upsert
     suspend fun upsert(session: SessionEntity)
 
@@ -18,6 +36,9 @@ interface SessionDao {
 
     @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<SessionEntity>>
+
+    @Query("SELECT * FROM sessions ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<SessionEntity>
 
     @Query("DELETE FROM sessions WHERE id = :sessionId")
     suspend fun deleteById(sessionId: String)
@@ -37,6 +58,9 @@ interface ChatMessageDao {
 
 @Dao
 interface AuditSnapshotDao {
+    @Query("UPDATE audit_snapshots SET status = 'UNKNOWN' WHERE status = 'PENDING'")
+    suspend fun failInterrupted(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(snapshot: AuditSnapshotEntity)
 
@@ -51,10 +75,16 @@ interface AuditSnapshotDao {
 
     @Query("SELECT * FROM audit_snapshots ORDER BY createdAt DESC LIMIT 30")
     suspend fun getRecent(): List<AuditSnapshotEntity>
+
+    @Query("SELECT * FROM audit_snapshots WHERE (:sessionId IS NULL OR sessionId=:sessionId) AND (createdAt<:beforeTime OR (createdAt=:beforeTime AND id<:beforeId)) ORDER BY createdAt DESC, id DESC LIMIT :limit")
+    suspend fun getPage(sessionId: String?, beforeTime: Long = Long.MAX_VALUE, beforeId: String = "\uffff", limit: Int = 30): List<AuditSnapshotEntity>
 }
 
 @Dao
 interface SkillDao {
+    @Query("SELECT * FROM skills ORDER BY title, id")
+    suspend fun getAll(): List<SkillEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(skill: SkillEntity)
 
@@ -70,6 +100,9 @@ interface SkillDao {
 
 @Dao
 interface ToolDecisionCacheDao {
+    @Query("DELETE FROM tool_decision_cache")
+    suspend fun clear()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: ToolDecisionCacheEntity)
 
@@ -107,6 +140,9 @@ interface ApprovalRecordDao {
 
     @Query("UPDATE approval_records SET decision = :decision, resolvedAt = :resolvedAt WHERE approvalId = :approvalId AND decision IS NULL")
     suspend fun resolve(approvalId: String, decision: String, resolvedAt: Long): Int
+
+    @Query("UPDATE approval_records SET decision = 'TIMEOUT', resolvedAt = :resolvedAt WHERE decision IS NULL")
+    suspend fun resolveInterrupted(resolvedAt: Long): Int
 }
 
 @Dao
@@ -114,10 +150,13 @@ interface ModelProfileDao {
     @Upsert
     suspend fun upsert(profile: ModelProfileEntity)
 
+    @Query("SELECT * FROM model_profiles WHERE id = :profileId")
+    suspend fun getById(profileId: String): ModelProfileEntity?
+
     @Query("SELECT * FROM model_profiles ORDER BY isActive DESC, updatedAt DESC")
     suspend fun getAll(): List<ModelProfileEntity>
 
-    @Query("SELECT * FROM model_profiles WHERE isActive = 1 LIMIT 1")
+    @Query("SELECT * FROM model_profiles WHERE isActive = 1 ORDER BY updatedAt DESC, id ASC LIMIT 1")
     suspend fun getActive(): ModelProfileEntity?
 
     @Query("UPDATE model_profiles SET isActive = CASE WHEN id = :profileId THEN 1 ELSE 0 END")

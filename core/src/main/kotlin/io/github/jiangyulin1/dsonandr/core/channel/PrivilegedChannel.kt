@@ -4,6 +4,7 @@ import io.github.jiangyulin1.dsonandr.core.model.ChannelStatus
 import io.github.jiangyulin1.dsonandr.core.model.ShellResult
 import io.github.jiangyulin1.dsonandr.core.model.UiInputEvent
 import io.github.jiangyulin1.dsonandr.core.model.UiNodeTree
+import io.github.jiangyulin1.dsonandr.core.model.PathInspection
 
 /**
  * 特权底层通道抽象接口。
@@ -14,6 +15,12 @@ interface PrivilegedChannel {
     suspend fun status(): ChannelStatus
 
     suspend fun probeIdentity(): ShellResult
+
+    suspend fun resolvePathJson(path: String): ShellResult =
+        ShellResult(false, -1, errorCode = "ERR_PATH_RESOLUTION_UNAVAILABLE")
+
+    suspend fun inspectPathJson(path: String, includeContent: Boolean = false, recursive: Boolean = false): PathInspection =
+        PathInspection(false, path, errorCode = "ERR_PATH_INSPECTION_UNAVAILABLE")
 
     suspend fun execCommandJson(
         command: String,
@@ -38,6 +45,9 @@ interface PrivilegedChannel {
         newContentUtf8: String,
         backupPath: String,
     ): ShellResult
+
+    suspend fun writeFileWithBackupCheckedJson(targetPath: String, newContentUtf8: String, backupPath: String, expectedRevision: String): ShellResult =
+        ShellResult(false, -1, errorCode = "ERR_CHECKED_WRITE_UNAVAILABLE")
 
     suspend fun abortActiveOperations()
 }

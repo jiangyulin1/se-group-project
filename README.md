@@ -12,7 +12,7 @@
 2. **多会话并发与父子智能体协作**：支持多条独立运维会话在后台并发推进；主控协调智能体（`CoordinatorAgent`）按任务域派生专用子智能体（存储剖析、权限审计、日志诊断、界面导航、包部署改写），并通过设备资源仲裁器保证物理屏幕焦点与同包名写操作的互斥安全。
 3. **Shizuku 常驻守护与系统策略豁免**：通过 `daemon = true` 模式的 Shizuku `UserService` 独立进程配合 `AgentHostService` 前台服务及系统后台运行白名单授权，保障长耗时任务在 HyperOS 等强管控系统下的持续稳定运行。
 4. **`@` 设备实体引用与 `/` 技能按需加载**：输入区通过 `@` 挂载本机应用与目录前置上下文，通过 `/` 或意图路由动态加载模块化 `SKILL.md` 规范，结合上下文窗口裁剪与工具决策缓存提升推理精度。
-5. **三级安全门控与快照回滚**：只读探针自动放行，可逆变更记录变更前快照至 Room 数据库以支持一键回滚，删除、卸载及配置文件写回操作强制展示结构化参数与 Diff 预览确认。
+5. **三级安全门控与快照回滚**：只读探针自动放行，可逆变更记录变更前快照至 Room 数据库以支持一键回滚，默认对删除、安装及配置写回展示真实预览并确认；完全授权可放行常规写入，原始命令与危险/未知点击仍逐次确认，恢复须核对当前状态与备份。
 
 ---
 
@@ -23,13 +23,15 @@
 | [01-需求分析与用户故事](docs/01-需求分析与用户故事.md) | 研究背景、UML 用例图、11 项结构化用户故事及非功能性指标 |
 | [02-产品功能与界面设计](docs/02-产品功能与界面设计.md) | DeepSeek 极简设计语言规范、抽屉与双配置窗、`@`/`/` 交互、后台审批与子智能体面板 |
 | [03-系统架构与UML建模](docs/03-系统架构与UML建模.md) | 分层面向对象架构、核心类图、多会话与子智能体协同顺序图、包归属划分 |
-| [04-数据库设计](docs/04-数据库设计.md) | Room (SQLite) 概念模型 E-R、逻辑模型、7 张核心物理表结构（含审批记录与模型方案表）与索引约束 |
+| [04-数据库设计](docs/04-数据库设计.md) | Room (SQLite) 概念模型 E-R、逻辑模型、8 张物理表结构（含审批、模型方案与应用设置表）与索引约束 |
 | [05-接口与工具协议设计](docs/05-接口与工具协议设计.md) | OpenAI 兼容流式 API 规范、Shizuku UserService AIDL 协议与结构化工具契约 |
 | [06-智能体设计专章](docs/06-智能体设计专章.md) | 第 16 章专章：感知-决策-执行闭环、4 层上下文与 Skill 路由、资源仲裁、缓存与伦理风险 |
 | [07-测试计划与白盒黑盒用例](docs/07-测试计划与白盒黑盒用例.md) | 白盒流图与环形复杂度、黑盒等价类用例、MockShizukuAgent 决策正确性验证 |
 | [08-敏捷开发记录与团队分工](docs/08-敏捷开发记录与团队分工.md) | 5 人团队分工及贡献比表（单列智能体模块）、三轮 Sprint 开发记录与里程碑计划 |
 | [09-软件使用手册](docs/09-软件使用手册.md) | 安装配置、日常对话、手机系统协助、一键完全授权与悬浮接管条操作说明 |
 | [最终课程交付物汇总](deliverables/README-交付清单核对.md) | 16 章课程实验报告、12 页课堂分享 PPT 与 5 人发言稿、团队贡献 Excel 及 3 分钟演示脚本 |
+| [构建和发行配置](docs/CM-release.md) | CI 结构/包体验证、正式证书注入与签名校验、待团队完成的发行步骤 |
+| [需求遗漏修复跟踪](docs/devlog/requirements-remediation.md) | Room、SafetyGate 与 CI 的逐项修复及验证边界 |
 | [CONTRIBUTING](docs/CONTRIBUTING.md) | GitHub 分支模型、Commit 规范、Pull Request 评审清单与版本标签约定 |
 
 ---
@@ -51,7 +53,7 @@ ds-on-andr/
 │       ├── assets/skills/       # 4 份内置 SKILL.md 领域操作规范
 │       └── kotlin/io/github/jiangyulin1/dsonandr/
 │           ├── channel/         # ShizukuChannel、ShizukuUserService（daemon=true 常驻守护）
-│           ├── data/            # AppDatabase（7 张 Room 表）、DAO、RoomStores、EncryptedKeyStore
+│           ├── data/            # AppDatabase（8 张 Room 表）、DAO、RoomStores、EncryptedKeyStore
 │           ├── runtime/         # AppContainer、ConsoleUiStateHolder、AgentHostService、ModelPresetCatalog
 │           └── ui/              # MainActivity、MainConsoleScreen、ConfigModals、MentionSlashSheet
 ├── docs/                        # 8 份全生命周期软件工程文档、UML 建模与开发归档日志

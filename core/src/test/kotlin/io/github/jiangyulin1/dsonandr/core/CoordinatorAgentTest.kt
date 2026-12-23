@@ -24,6 +24,7 @@ import io.github.jiangyulin1.dsonandr.core.safety.DeviceResourceArbitrator
 import io.github.jiangyulin1.dsonandr.core.tools.BuiltinToolCatalog
 import io.github.jiangyulin1.dsonandr.core.tools.ToolSchema
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -65,7 +66,7 @@ class CoordinatorAgentTest {
             ProbeConnectionResult(true, 200, 12L, true, "OK")
     }
 
-    private fun newRuntime(
+    private fun CoroutineScope.newRuntime(
         llm: LlmClient,
         channel: MockShizukuChannel,
     ): Pair<AgentRuntimeCoordinator, SkillLoader> {
@@ -79,13 +80,13 @@ class CoordinatorAgentTest {
         val safetyGate = DefaultSafetyGate()
         val gateway = ToolExecutionGateway(registry, channel, safetyGate, arbitrator, assembler)
         val coordinator = CoordinatorAgent(llm, assembler, registry, loader, gateway)
-        return AgentRuntimeCoordinator(coordinator, channel) to loader
+        return AgentRuntimeCoordinator(coordinator, channel, parentScope = this) to loader
     }
 
     @Test
     fun `coordinator delegates parallel subagents and aggregates findings`() = runTest {
         val channel = MockShizukuChannel().apply {
-            whenCommand("cmd appops get com.demo.app", ShellResult(true, 0, "READ_CLIPBOARD: allow"))
+            whenCommand("cmd appops get 'com.demo.app'", ShellResult(true, 0, "READ_CLIPBOARD: allow"))
         }
         val llm = ScriptedLlmClient { messages, toolNames ->
             val last = messages.last()
@@ -130,7 +131,7 @@ class CoordinatorAgentTest {
         collectJob.cancel()
 
         assertTrue(channel.recordedCommands.any { it.contains("ls:/sdcard/Download") })
-        assertTrue(channel.recordedCommands.any { it.contains("cmd appops get com.demo.app") })
+        assertTrue(channel.recordedCommands.any { it.contains("cmd appops get 'com.demo.app'") })
         assertTrue(events.any { it is AgentEvent.SubAgentUpdated && it.trace.status.name == "COMPLETED" })
         assertEquals(SessionState.COMPLETED, runtime.sessionSummaries.value.first { it.sessionId == s1 }.state)
     }
@@ -164,7 +165,7 @@ class CoordinatorAgentTest {
         runtime.resolveApproval(approvalReq.request.approvalId, ApprovalDecision.ALLOW_ONCE)
         bgJob.join()
 
-        assertTrue(channel.recordedCommands.any { it.contains("rm -rf \"/sdcard/Download/old.tmp\"") })
+        assertTrue(channel.recordedCommands.any { it.contains("rm -rf -- '/sdcard/Download/old.tmp'") })
         assertEquals(SessionState.COMPLETED, runtime.sessionSummaries.value.first { it.sessionId == bgSession }.state)
     }
 

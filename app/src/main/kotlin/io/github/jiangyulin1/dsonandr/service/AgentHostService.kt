@@ -61,33 +61,37 @@ class AgentHostService : Service() {
         serviceScope.launch {
             runtime.sessionSummaries.collect { summaries ->
                 val running = summaries.count { it.state == SessionState.RUNNING || it.state == SessionState.PLANNING }
-                val pending = summaries.count { it.pendingApprovalId != null }
+                val pending = runtime.pendingApprovalRequests.value.size
                 nm.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(running, pending))
             }
         }
 
         serviceScope.launch {
-            runtime.events.collect { ev ->
-                if (ev is AgentEvent.ApprovalRequested && !ev.request.foreground) {
-                    val openIntent = Intent(this@AgentHostService, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                        putExtra(EXTRA_SESSION_ID, ev.sessionId)
-                    }
+            var notified = emptySet<String>()
+            runtime.pendingApprovalRequests.collect { requests ->
+                val background = requests.filter { !it.foreground }
+                val currentIds = background.map { it.approvalId }.toSet()
+                (notified - currentIds).forEach { nm.cancel(it,APPROVAL_NOTIFICATION_ID) }
+                notified = currentIds
+                for (request in background) {
+                    val openIntent = approvalIntent(this@AgentHostService,request.sessionId,request.approvalId)
                     val pi = PendingIntent.getActivity(
                         this@AgentHostService,
-                        ev.request.approvalId.hashCode(),
+                        0,
                         openIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     )
                     val notification = NotificationCompat.Builder(this@AgentHostService, CHANNEL_APPROVAL_ID)
                         .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                        .setContentTitle("后台任务等待审批：${ev.request.previewTitle}")
-                        .setContentText(ev.request.previewDetail.take(120))
+                        .setContentTitle("后台任务等待审批：${request.previewTitle}")
+                        .setContentText(request.previewDetail.take(120))
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                         .setContentIntent(pi)
                         .build()
-                    nm.notify(ev.request.approvalId.hashCode(), notification)
+                    nm.notify(request.approvalId,APPROVAL_NOTIFICATION_ID,notification)
                 }
             }
         }
@@ -153,5 +157,13 @@ class AgentHostService : Service() {
         private const val CHANNEL_ONGOING_ID = "ds_on_andr_ongoing"
         private const val CHANNEL_APPROVAL_ID = "ds_on_andr_approval"
         private const val ONGOING_NOTIFICATION_ID = 1001
+        private const val APPROVAL_NOTIFICATION_ID = 1002
+
+        internal fun approvalIntent(context: Context, sessionId: String, approvalId: String): Intent =
+            Intent(context,MainActivity::class.java).apply {
+                flags=Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                data=android.net.Uri.Builder().scheme("dsonandr").authority("approval").appendPath(approvalId).build()
+                putExtra(EXTRA_SESSION_ID,sessionId)
+            }
     }
 }

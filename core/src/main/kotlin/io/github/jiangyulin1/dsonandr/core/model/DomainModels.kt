@@ -71,6 +71,10 @@ data class UiNode(
     val isPassword: Boolean = false,
     val centerX: Int,
     val centerY: Int,
+    val left: Int? = null,
+    val top: Int? = null,
+    val right: Int? = null,
+    val bottom: Int? = null,
 )
 
 /** 当前屏幕控件树快照 */
@@ -172,6 +176,8 @@ data class ToolInvocation(
     val targetEntity: String? = null,
     val isSensitiveUiDetected: Boolean = false,
     val diffPreview: String? = null,
+    val riskOverride: RiskLevel? = null,
+    val forceConfirmation: Boolean = false,
 )
 
 /** 子智能体领域角色 */
@@ -224,6 +230,8 @@ sealed interface GateDecision {
         val previewTitle: String,
         val previewDetail: String,
         val snapshotId: String? = null,
+        val createdAt: Long = System.currentTimeMillis(),
+        val expiresAt: Long = createdAt + 30_000L,
     ) : GateDecision
 
     data class HardBlock(val errorCode: String, val reason: String) : GateDecision
@@ -236,6 +244,7 @@ enum class AuditStatus {
     REJECTED,
     ROLLED_BACK,
     FAILED,
+    UNKNOWN,
 }
 
 /** Room 审计与回滚快照领域模型 */
@@ -293,6 +302,7 @@ sealed interface AgentEvent {
     data class ToolStarted(override val sessionId: String, val callId: String, val toolName: String, val target: String?) : AgentEvent
     data class ToolFinished(override val sessionId: String, val callId: String, val toolName: String, val result: ToolResult) : AgentEvent
     data class ApprovalRequested(override val sessionId: String, val request: GateDecision.ConfirmRequired) : AgentEvent
+    data class ApprovalResolved(override val sessionId: String, val approvalId: String, val decision: ApprovalDecision) : AgentEvent
     data class AssistantDelta(override val sessionId: String, val delta: String) : AgentEvent
     data class TurnCompleted(override val sessionId: String, val finalText: String) : AgentEvent
     data class ErrorOccurred(override val sessionId: String, val errorCode: String, val message: String) : AgentEvent

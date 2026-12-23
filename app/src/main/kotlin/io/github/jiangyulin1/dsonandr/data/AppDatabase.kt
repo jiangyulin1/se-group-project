@@ -14,9 +14,10 @@ import androidx.room.RoomDatabase
         ToolDecisionCacheEntity::class,
         ApprovalRecordEntity::class,
         ModelProfileEntity::class,
+        AppSettingEntity::class,
     ],
-    version = 2,
-    exportSchema = false,
+    version = 3,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
@@ -26,8 +27,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun toolDecisionCacheDao(): ToolDecisionCacheDao
     abstract fun approvalRecordDao(): ApprovalRecordDao
     abstract fun modelProfileDao(): ModelProfileDao
+    abstract fun appSettingsDao(): AppSettingsDao
 
     companion object {
+        val callbacks = object : RoomDatabase.Callback() {
+            override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                DatabaseMigrations.installProfileTriggers(db)
+            }
+        }
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -36,7 +43,8 @@ abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "ds-on-andr.db",
-            ).fallbackToDestructiveMigration(dropAllTables = true)
+            ).addMigrations(DatabaseMigrations.FROM_1_TO_2,DatabaseMigrations.FROM_2_TO_3)
+                .addCallback(callbacks)
                 .build()
                 .also { instance = it }
         }
