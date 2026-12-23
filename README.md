@@ -56,7 +56,7 @@ ds-on-andr/
 │           ├── data/            # AppDatabase（8 张 Room 表）、DAO、RoomStores、EncryptedKeyStore
 │           ├── runtime/         # AppContainer、ConsoleUiStateHolder、AgentHostService、ModelPresetCatalog
 │           └── ui/              # MainActivity、MainConsoleScreen、ConfigModals、MentionSlashSheet
-├── docs/                        # 8 份全生命周期软件工程文档、UML 建模与开发归档日志
+├── docs/                        # 9 份全生命周期软件工程文档、UML 建模与开发归档日志
 └── .github/workflows/ci.yml     # CI 自动化测试（:core:test）与 Android Debug APK 构建流水线
 ```
 
@@ -77,7 +77,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## 当前里程碑状态（`v1.0.2` 终版封版基线）
+## 当前里程碑状态（`v1.1.0` 终版封版基线）
 
-- **CI 流水线状态**：`:core:test`（22/22 单元测试）与 `:app:assembleDebug` 均稳定绿灯通过（最新构建 CI Run `50609431309`）。
+- **CI 流水线状态**：`:core:test`（22/22 单元测试）、Room v3 八表 Schema 一致性校验与 `:app:assembleDebug` 均稳定绿灯通过（最新构建 CI Run `51255871440`，36 个 PR 全量闭环合入）。
 - **真机验收基线**：已在 **Xiaomi 15（Android 16 / API 36 / HyperOS OS3.0）** 上完成消费级极简界面、专属图标、冷启动历史对话恢复、15 步零弹窗存储体检、权限与 `AppOps` 审计、配置 Diff 原子写回（含 `.bak` 一键撤销）、原生中文剪贴板粘贴及四态悬浮人机接管条全链路验收。详细实测记录见 [docs/07-测试计划与白盒黑盒用例.md](docs/07-测试计划与白盒黑盒用例.md)。
