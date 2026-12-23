@@ -71,13 +71,16 @@ ds-on-andr/
 # 2. 构建 Android Debug 安装包（需配置 ANDROID_HOME 或通过 GitHub Actions CI 自动构建）
 ./gradlew :app:assembleDebug
 
-# 3. 安装至已开启无线调试与 Shizuku 的测试设备
+# 3. 安装到已连接并授权的测试设备
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n io.github.jiangyulin1.dsonandr/.ui.MainActivity
 ```
 
 ---
 
-## 当前里程碑状态（`v1.1.0` 终版封版基线）
+## 验证范围与课堂材料
 
-- **CI 流水线状态**：`:core:test`（22/22 单元测试）、Room v3 八表 Schema 一致性校验与 `:app:assembleDebug` 均稳定绿灯通过（最新构建 CI Run `51255871440`，36 个 PR 全量闭环合入）。
-- **真机验收基线**：已在 **Xiaomi 15（Android 16 / API 36 / HyperOS OS3.0）** 上完成消费级极简界面、专属图标、冷启动历史对话恢复、15 步零弹窗存储体检、权限与 `AppOps` 审计、配置 Diff 原子写回（含 `.bak` 一键撤销）、原生中文剪贴板粘贴及四态悬浮人机接管条全链路验收。详细实测记录见 [docs/07-测试计划与白盒黑盒用例.md](docs/07-测试计划与白盒黑盒用例.md)。
+- **版本**　归档标签为 `v1.1.0`。对比 `dev@2de016b`，两个版本的 `app` 和 `core` 目录一致。Gradle 默认版本名仍为 `1.0.3-dev`，版本号为 `10300`。
+- **自动化回归**　[CI 51268878622](https://github.com/jiangyulin1/se-group-project/actions/runs/51268878622) 的 JUnit 报告包含核心 52 项和宿主 26 项，全部通过。[按测试类查看](deliverables/自动化回归核对表.md)。该次构建还校验了 Room v3 八表结构、未签名 Release 和临时证书签名流程。
+- **实机记录**　小米 15 的冷启动、存储巡检和文件写回结果属于历史 `v1.0.2`，见[测试记录第 5 节](docs/07-测试计划与白盒黑盒用例.md)。当前安装包仍需用演示设备复测。真实推理要连接模型服务，设备操作还需启动并授权 Shizuku。
+- **课程材料**　[25 页实验报告](deliverables/ds-on-andr-课程大作业实验报告.pdf)、[使用手册](docs/09-软件使用手册.md)、[课堂汇报与交付清单](deliverables/README-交付清单核对.md)。
