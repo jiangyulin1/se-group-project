@@ -80,7 +80,7 @@ adb shell am start -n io.github.jiangyulin1.dsonandr/.ui.MainActivity
 
 ## 验证范围与课堂材料
 
-- **版本**　归档标签为 `v1.1.0`。对比 `dev@2de016b`，两个版本的 `app` 和 `core` 目录一致。Gradle 默认版本名仍为 `1.0.3-dev`，版本号为 `10300`。
-- **自动化回归**　[CI 51268878622](https://github.com/jiangyulin1/se-group-project/actions/runs/51268878622) 的 JUnit 报告包含核心 52 项和宿主 26 项，全部通过。[按测试类查看](deliverables/自动化回归核对表.md)。该次构建还校验了 Room v3 八表结构、未签名 Release 和临时证书签名流程。
-- **实机记录**　小米 15 的冷启动、存储巡检和文件写回结果属于历史 `v1.0.2`，见[测试记录第 5 节](docs/07-测试计划与白盒黑盒用例.md)。当前安装包仍需用演示设备复测。真实推理要连接模型服务，设备操作还需启动并授权 Shizuku。
-- **课程材料**　[25 页实验报告](deliverables/ds-on-andr-课程大作业实验报告.pdf)、[使用手册](docs/09-软件使用手册.md)、[课堂汇报与交付清单](deliverables/README-交付清单核对.md)。
+- **版本**　终版归档标签为 `v1.1.2`（提交 `45fb86c`），源码 `main`/`dev` 已包含该版本及演示视频归档。说明：随 Release 提供的 Debug APK 由 CI `assembleDebug` 直接构建，内部 `versionName` 默认为 `1.0.3-dev`（`versionCode` 10300），发布批次与源码标签以 `v1.1.2` 为准；正式 Release 工作流通过 `-PreleaseVersionName` 传入标签版本。
+- **自动化回归**　[CI 51341542272](https://github.com/jiangyulin1/se-group-project/actions/runs/51341542272) 的 20 份 JUnit XML 包含核心 53 项和宿主 26 项，共 **79 项全部通过**（失败/错误/跳过均为 0）。[按测试类查看](deliverables/自动化回归核对表.md)。该次构建还校验了 Room v3 八表结构、未签名 Release 和临时证书签名流程。
+- **实机记录**　Xiaomi 15（Android 16 / HyperOS 3.0）已在终版安装包上完成配置与 Shizuku UID 2000 基座检查、7 步存储体检、配置 Diff 改写与一键撤销、跨应用计算器悬浮接管四段验收，1080p 实录约 1 分 48 秒。真实模型推理需连接兼容模型服务，系统级操作需启动并授权 Shizuku。
+- **课程材料**　[38 页实验报告 PDF](deliverables/ds-on-andr-课程大作业实验报告.pdf)（16 章含目录，按敏捷模板细化五条生命周期主线）、[12 页课堂汇报 PPT](deliverables/ds-on-andr-课堂汇报-讲解版.pptx)、[五人发言稿](deliverables/课堂分享PPT-12页与5人发言稿.md)、[使用手册](docs/09-软件使用手册.md)、[课堂汇报与交付清单](deliverables/README-交付清单核对.md)。
